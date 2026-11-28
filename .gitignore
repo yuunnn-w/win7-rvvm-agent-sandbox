@@ -1,0 +1,17 @@
+/target/
+/build/
+/dist/
+*.img
+*.img.tmp*
+*.lock
+!Cargo.lock
+*.pre-restore
+*.rollback-*
+*.ssh-host-key
+/logs/
+/exports/
+/backups/
+*.user.toml
+__pycache__/
+*.pyc
+.DS_Store
