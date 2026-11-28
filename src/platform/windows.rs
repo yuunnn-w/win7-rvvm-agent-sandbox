@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use crate::error::{Error, ErrorCode, Result};
+use std::fs::File;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::AsRawHandle;
+use std::path::{Path, PathBuf};
+
+unsafe extern "system" {
+    fn GetDiskFreeSpaceExW(
+        path: *const u16,
+        available: *mut u64,
+        total: *mut u64,
+        free: *mut u64,
+    ) -> i32;
+    fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32;
+    fn DeviceIoControl(
+        file: *mut core::ffi::c_void,
+        code: u32,
+        input: *mut core::ffi::c_void,
+        input_size: u32,
+        output: *mut core::ffi::c_void,
+        output_size: u32,
+        returned: *mut u32,
+        overlapped: *mut core::ffi::c_void,
+    ) -> i32;
+    fn GetVolumePathNameW(path: *const u16, volume: *mut u16, size: u32) -> i32;
+    fn GetVolumeInformationW(
+        root: *const u16,
+        name: *mut u16,
+        name_size: u32,
+        serial: *mut u32,
+        max_component: *mut u32,
+        flags: *mut u32,
+        fs: *mut u16,
+        fs_size: u32,
+    ) -> i32;
+    fn VirtualAlloc(
+        address: *mut core::ffi::c_void,
+        size: usize,
+        kind: u32,
+        protect: u32,
+    ) -> *mut core::ffi::c_void;
+    fn VirtualProtect(
+        address: *mut core::ffi::c_void,
+        size: usize,
+        protect: u32,
+        old: *mut u32,
+    ) -> i32;
+    fn VirtualFree(address: *mut core::ffi::c_void, size: usize, kind: u32) -> i32;
+}
+
+fn wide(path: &Path) -> Result<Vec<u16>> {
+    let mut value: Vec<u16> = path.as_os_str().encode_wide().collect();
+    if value.contains(&0) {
+        return Err(Error::new(
+            ErrorCode::Configuration,
+            "path contains an embedded NUL",
+        ));
+    }
+    value.push(0);
+    Ok(value)
+}
+
+pub fn allocated_size(path: &Path) -> Result<u64> {
+    let path = wide(path)?;
+    let mut high = 0u32;
+    // SAFETY: valid NUL-terminated path and writable high DWORD.
+    let low = unsafe { GetCompressedFileSizeW(path.as_ptr(), &mut high) };
+    if low == u32::MAX {
+        let error = std::io::Error::last_os_error();
+        if error.raw_os_error() != Some(0) {
+            return Err(Error::io("query allocated file size", error));
+        }
+    }
+    Ok(((high as u64) << 32) | low as u64)
+}
+
+pub fn available_space(path: &Path) -> Result<u64> {
+    let path = wide(&existing_ancestor(path)?)?;
+    let mut available = 0u64;
+    // SAFETY: valid path and writable output; null optional outputs are permitted by Win32.
+    let result = unsafe {
+        GetDiskFreeSpaceExW(
+            path.as_ptr(),
+            &mut available,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if result == 0 {
+        Err(Error::io(
+            "query free disk space",
+            std::io::Error::last_os_error(),
+        ))
+    } else {
+        Ok(available)
+    }
+}
+
+pub fn make_sparse(file: &File) -> Result<()> {
+    let mut returned = 0u32;
+    // SAFETY: valid file handle; FSCTL_SET_SPARSE accepts null input/output on Win7.
+    let result = unsafe {
+        DeviceIoControl(
+            file.as_raw_handle(),
+            0x000900C4,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            0,
+            &mut returned,
+            std::ptr::null_mut(),
+        )
+    };
+    if result == 0 {
+        Err(Error::io(
+            "mark work disk sparse (NTFS is required)",
+            std::io::Error::last_os_error(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+pub fn preflight_host(path: &Path) -> Result<()> {
+    let path = wide(&existing_ancestor(path)?)?;
+    let mut root = [0u16; 260];
+    // SAFETY: fixed-size UTF-16 buffers have the sizes passed to Win32.
+    if unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } == 0 {
+        return Err(Error::io(
+            "resolve volume path",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    let mut filesystem = [0u16; 32];
+    // SAFETY: root and filesystem are valid writable UTF-16 buffers.
+    if unsafe {
+        GetVolumeInformationW(
+            root.as_ptr(),
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            filesystem.as_mut_ptr(),
+            filesystem.len() as u32,
+        )
+    } == 0
+    {
+        return Err(Error::io(
+            "identify filesystem",
+            std::io::Error::last_os_error(),
+        ));
+    }
+    let end = filesystem
+        .iter()
+        .position(|&c| c == 0)
+        .unwrap_or(filesystem.len());
+    let name = String::from_utf16_lossy(&filesystem[..end]);
+    if !name.eq_ignore_ascii_case("NTFS") {
+        return Err(Error::new(
+            ErrorCode::Unsupported,
+            format!(
+                "{} is not supported; an NTFS work directory is required",
+                name
+            ),
+        ));
+    }
+    // SAFETY: reserve/commit one RW page, transition it to RX, and release exactly once.
+    let page = unsafe { VirtualAlloc(std::ptr::null_mut(), 4096, 0x1000 | 0x2000, 0x04) };
+    if page.is_null() {
+        return Err(Error::new(
+            ErrorCode::Backend,
+            "JIT memory allocation failed; check security software and DEP policy",
+        ));
+    }
+    let mut old = 0u32;
+    let protected = unsafe { VirtualProtect(page, 4096, 0x20, &mut old) };
+    let freed = unsafe { VirtualFree(page, 0, 0x8000) };
+    if protected == 0 || freed == 0 {
+        return Err(Error::new(
+            ErrorCode::Backend,
+            "JIT RW-to-RX memory transition was blocked",
+        ));
+    }
+    Ok(())
+}
+
+fn existing_ancestor(path: &Path) -> Result<PathBuf> {
+    let mut current = path;
+    loop {
+        if current.exists() {
+            return Ok(current.to_path_buf());
+        }
+        current = current.parent().ok_or_else(|| {
+            Error::new(
+                ErrorCode::Configuration,
+                format!("no existing ancestor for {}", path.display()),
+            )
+        })?;
+    }
+}
