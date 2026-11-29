@@ -21,7 +21,9 @@ for exe in "$@"; do
     [ -f "$exe" ] || { echo 'missing file'; status=1; continue; }
     dump=$("$OBJDUMP" -p "$exe" 2>/dev/null) || { echo 'not a readable PE'; status=1; continue; }
     bad_dlls=$(printf '%s\n' "$dump" | grep -Eio 'dll name \[?(ucrtbase|msvcrt140|vcruntime[0-9]*|msvcr[0-9]+)\.dll' | sed 's/.*\[//')
-    bad_apis=$(printf '%s\n' "$dump" | grep -Eo 'WaitOnAddress|WaitOnAddressPair|WakeByAddressSingle|WakeByAddressAll|ProcessPrng|GetSystemTimePreciseAsFileTime|GetTempPath2W|SetProcessDpiAwarenessContext|CreatePseudoConsole|SetThreadDescription|GetSystemPowerInformation|CreateWaitableTimerExW?' | sort -u)
+    # 只在 Win8+ 存在的 API。反过来 CreateWaitableTimerExW、GetSystemPowerInformation
+    # 这类 Vista/2000 就有的不能列进来——那会把能在 Win7 上跑的产物误判成不行。
+    bad_apis=$(printf '%s\n' "$dump" | grep -Eo 'WaitOnAddress|WaitOnAddressPair|WakeByAddressSingle|WakeByAddressAll|ProcessPrng|GetSystemTimePreciseAsFileTime|GetTempPath2W|SetProcessDpiAwarenessContext|CreatePseudoConsole|SetThreadDescription' | sort -u)
     major=$(printf '%s\n' "$dump" | awk '/^MajorSubsystemVersion/{print $2; exit}')
     minor=$(printf '%s\n' "$dump" | awk '/^MinorSubsystemVersion/{print $2; exit}')
     problems=
