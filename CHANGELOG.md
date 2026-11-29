@@ -15,6 +15,8 @@
 - 修复 `build-template.sh` 的文件系统尺寸推导：ext4 按 `DISK_GIB*1024-1 MiB` 建立，而 sfdisk 实际创建的分区还要给备份 GPT 留出空间，差 1 MiB 导致来宾内核 `EXT4-fs: bad geometry` 直接 panic。现在读回真实分区起点与扇区数。
 - 模板写入标准 `/etc/network/interfaces`（lo + eth0 DHCP）。此前 `networking` 服务因缺文件失败，来宾没有地址；控制通道是宿主向来宾发起的，没有 DHCP 就没有 IP，`start` 会在 120 秒验证后失败。
 - 真正原因：Alpine 的 `gptfdisk` 包只装 `gdisk`/`cgdisk`/`fixparts`，**没有 `sgdisk`**，而 `agent-growdisk` 调的正是 `sgdisk -e`。改为用 util-linux 的 `sfdisk` 重放分区表（保留 disk/partition UUID，把备份 GPT 移到新末尾），并用 `blockdev --getsz` 与 `last-lba` 校验结果——因为根分区占用时 `BLKRRPART` 必然失败，不能只看退出码。
+- 预置清单补 `e2fsprogs-extra`：Alpine 3.24 把 `resize2fs` 放在这个包里，而 `e2fsprogs` 里没有。真实启动证明没有它 `agent-growdisk` 会在 growpart 之后失败，磁盘扩容等于不可用。
+- 已知偏差：`--console stdio` 把 stdin 接到从固件开始的串口上，U-Boot 的 autoboot 会被输入打断并把命令当 U-Boot 命令解析。用串口做自动救援要等 Linux 起来后再输入，文档需说明。
 - `ports` 在没有任何已发布服务时不再报 “read ports status …: No such file”：状态文件缺失按空列表处理（来宾还没枚举过 socket 是正常状态），并补了单元测试。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。

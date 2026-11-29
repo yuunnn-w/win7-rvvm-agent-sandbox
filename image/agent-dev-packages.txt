@@ -32,6 +32,7 @@ xz
 zstd
 libarchive-tools
 e2fsprogs
+e2fsprogs-extra
 gptfdisk
 cloud-utils-growpart
 dosfstools
