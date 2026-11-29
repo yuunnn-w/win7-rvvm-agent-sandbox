@@ -48,6 +48,16 @@ EOF
 cat > "$STAGE/etc/fstab" <<'EOF'
 /dev/nvme0n1p1 / ext4 rw,relatime,discard 0 1
 EOF
+# RVVM's user-mode NAT runs a DHCP server on its own subnet, so the guest configures
+# the single emulated NIC the normal way. Without this file OpenRC's networking service
+# fails, the guest has no address, and the host can never verify the control channel.
+cat > "$STAGE/etc/network/interfaces" <<'EOF'
+auto lo
+iface lo inet loopback
+
+auto eth0
+iface eth0 inet dhcp
+EOF
 cat > "$STAGE/etc/inittab" <<'EOF'
 ::sysinit:/sbin/openrc sysinit
 ::sysinit:/sbin/openrc boot

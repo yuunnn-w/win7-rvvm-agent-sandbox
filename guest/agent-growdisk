@@ -2,6 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Use normal Linux tools to consume raw-disk growth; never shrink or reformat.
 set -eu
+# This runs as a boot service; find sgdisk/growpart/resize2fs regardless of the
+# caller's PATH.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
 DISK=/dev/nvme0n1
 PARTITION=/dev/nvme0n1p1
 [ -b "$DISK" ] && [ -b "$PARTITION" ] || exit 0
