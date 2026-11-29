@@ -4,7 +4,7 @@
 
 面向完全断网的 Win7 部署机：来宾工具链一次装全，运行期不再需要任何网络安装。
 
-- `image/agent-dev-packages.txt` 扩到 229 条（索引计算的安装闭包约 866 包 / 1.47 GiB 下界）：C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21+Maven+Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 enable），编辑器与诊断工具，以及 git-lfs/subversion/mercurial/cvs。
+- `image/agent-dev-packages.txt` 扩到 228 条，解析后安装 1273 个包 / 4.47 GiB：C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21+Maven+Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 enable），编辑器与诊断工具，以及 git-lfs/subversion/mercurial/cvs。
 - 生态兼容层，全部不新增常驻进程：`gcompat`（预编译 glibc 二进制）、`podman`/`buildah`/`skopeo`/`crun`/`passt`（可 `podman load` 离线镜像）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu` 跨架构模拟。
 - 修正已在 Alpine 3.24 失效的包名：`clang`→`clang22`、`clippy`→`rust-clippy`；旧清单在 3.24 上 `apk add` 会直接失败。
 - 新增 `image/check-packages.py`，core 门禁按官方 riscv64 索引解析清单，包名错误不再拖到模板构建时暴露。
@@ -12,10 +12,14 @@
 - `agent` 账户补 `subuid`/`subgid` 区间，rootless 容器开箱可用；删除遗留的 `/workspace` 目录，`reset` 错误提示不再提 `/workspace`。
 - `image/build-template.sh` 接受已记录包清单的 rootfs，不再只认 `/etc/alpine-release`。
 - 默认工作盘／模板容量 8 GiB → 16 GiB（`agent-vm.ini`、内置默认值与 `build-template.sh` 同步）。预置内容实测约 4.5 GiB，8 GiB 只剩约 3.5 GiB 工作区；容量是 raw 稀疏文件，不预占实际磁盘。
+- 修复 `build-template.sh` 的文件系统尺寸推导：ext4 按 `DISK_GIB*1024-1 MiB` 建立，而 sfdisk 实际创建的分区还要给备份 GPT 留出空间，差 1 MiB 导致来宾内核 `EXT4-fs: bad geometry` 直接 panic。现在读回真实分区起点与扇区数。
+- 模板写入标准 `/etc/network/interfaces`（lo + eth0 DHCP）。此前 `networking` 服务因缺文件失败，来宾没有地址；控制通道是宿主向来宾发起的，没有 DHCP 就没有 IP，`start` 会在 120 秒验证后失败。
+- 真正原因：Alpine 的 `gptfdisk` 包只装 `gdisk`/`cgdisk`/`fixparts`，**没有 `sgdisk`**，而 `agent-growdisk` 调的正是 `sgdisk -e`。改为用 util-linux 的 `sfdisk` 重放分区表（保留 disk/partition UUID，把备份 GPT 移到新末尾），并用 `blockdev --getsz` 与 `last-lba` 校验结果——因为根分区占用时 `BLKRRPART` 必然失败，不能只看退出码。
+- `ports` 在没有任何已发布服务时不再报 “read ports status …: No such file”：状态文件缺失按空列表处理（来宾还没枚举过 socket 是正常状态），并补了单元测试。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。
 
-默认模板 8 GiB 足够：预置内容约占 1.5–2 GiB，120% 容量门禁仍远小于 8 GiB。真实体积与首启数据见 `docs/VERIFICATION.md`。
+实测：解析 1273 包 / 4578 MiB，rootfs 实际占用 4.7 GiB、86,136 文件（离线缓存另占 1.7 GiB），16 GiB 模板文件按稀疏方式只占约 6.4 GiB。端到端数据见 `docs/VERIFICATION.md`。
 
 ## 0.2.0 — 2026-11-29
 

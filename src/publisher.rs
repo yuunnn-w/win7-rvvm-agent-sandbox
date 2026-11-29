@@ -461,9 +461,38 @@ fn udp_client(
 }
 
 pub fn read_status(path: &Path) -> Result<Json> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|error| Error::io(format!("read ports status {}", path.display()), error))?;
-    Json::parse(&text)
+    match std::fs::read_to_string(path) {
+        Ok(text) => Json::parse(&text),
+        // A VM that has not enumerated any guest socket yet writes no status file.
+        // That is an empty answer, not a failure, so `ports` stays usable.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Ok(Json::object([("services", Json::Array(Vec::new()))]))
+        }
+        Err(error) => Err(Error::io(
+            format!("read ports status {}", path.display()),
+            error,
+        )),
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::read_status;
+    use crate::json::Json;
+
+    #[test]
+    fn absent_ports_status_reads_as_empty() {
+        let path =
+            std::env::temp_dir().join(format!("agent-vm-ports-absent-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let status = read_status(&path)
+            .expect("a VM that has not published anything yet has no status file");
+        assert!(status
+            .get("services")
+            .and_then(Json::as_array)
+            .unwrap()
+            .is_empty());
+    }
 }
 
 #[cfg(all(test, unix))]

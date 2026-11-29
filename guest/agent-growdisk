@@ -2,17 +2,25 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Use normal Linux tools to consume raw-disk growth; never shrink or reformat.
 set -eu
-# This runs as a boot service; find sgdisk/growpart/resize2fs regardless of the
-# caller's PATH.
-PATH=/usr/sbin:/usr/bin:/sbin:/bin
-export PATH
 DISK=/dev/nvme0n1
 PARTITION=/dev/nvme0n1p1
 [ -b "$DISK" ] && [ -b "$PARTITION" ] || exit 0
 
 if [ "$(blkid -p -o value -s PTTYPE "$DISK" 2>/dev/null || true)" = gpt ]; then
-    # Move the secondary GPT to the end after a raw image expansion.
-    sgdisk -e "$DISK"
+    # Move the secondary GPT to the end after a raw image expansion. Alpine ships
+    # gdisk/cgdisk/fixparts but no sgdisk, so replay the table through sfdisk,
+    # which keeps the disk and partition UUIDs. BLKRRPART then fails because the
+    # root partition is in use, so verify the on-disk table instead of trusting
+    # the exit status.
+    set +e
+    sfdisk -d "$DISK" | sed '/^first-lba:/d; /^last-lba:/d' | sfdisk --force "$DISK" >/dev/null 2>&1
+    set -e
+    SECTORS=$(blockdev --getsz "$DISK")
+    LAST=$(sfdisk -d "$DISK" | sed -n 's/^last-lba: *//p')
+    if [ "${LAST:-0}" -lt $((SECTORS - 34)) ]; then
+        printf 'agent-growdisk: backup GPT is still at sector %s of %s\n' "${LAST:-unknown}" "$SECTORS" >&2
+        exit 1
+    fi
 fi
 set +e
 OUTPUT=$(growpart "$DISK" 1 2>&1)

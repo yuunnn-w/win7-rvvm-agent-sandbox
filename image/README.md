@@ -21,7 +21,7 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 
 ## 预置规模
 
-清单 229 条，按依赖闭包约 866 个包、安装占用约 1.47 GiB（官方索引计算的下界；纯共享库依赖未计入）。包含 C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2——服务只安装不 `enable`，开机不启动，不增加常驻进程。
+清单 228 条。实测：`apk add --simulate` 解析为 1273 个包 / 4578 MiB（4.47 GiB），真实安装后 rootfs 占用 4.7 GiB、86,136 个文件；启用离线缓存时另有 1.7 GiB 的 `.apk` 与索引。因此在 qemu-user chroot 里 provisioning 约 958 秒。包含 C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2——服务只安装不 `enable`，开机不启动，不增加常驻进程。
 
 生态兼容层同样预置：`gcompat`（glibc 预编译二进制）、`podman` 全家桶（可离线 `podman load`）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu`（跨架构模拟）。rootless 容器所需的 `subuid`/`subgid` 由 provision 写入 `agent` 账户。
 
