@@ -202,5 +202,3 @@ pub fn preflight_host(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-
-

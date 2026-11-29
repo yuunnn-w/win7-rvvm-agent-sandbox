@@ -44,6 +44,15 @@ pub(crate) fn existing_ancestor(path: &Path) -> Result<PathBuf> {
     }
 }
 
+#[cfg(unix)]
+pub fn replace_file(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> crate::error::Result<()> {
+    std::fs::rename(source, destination)
+        .map_err(|error| crate::error::Error::io("atomically replace file", error))
+}
+
 #[cfg(test)]
 mod tests {
     use super::existing_ancestor;
@@ -52,27 +61,18 @@ mod tests {
     #[test]
     fn bare_name_falls_back_to_the_current_directory() {
         let expected = std::env::current_dir().expect("current directory");
-        assert_eq!(existing_ancestor(Path::new("work.img")).expect("ancestor"), expected);
+        assert_eq!(
+            existing_ancestor(Path::new("work.img")).expect("ancestor"),
+            expected
+        );
     }
 
     #[test]
     fn missing_directories_walk_up_to_the_nearest_existing_one() {
-        let root = std::env::temp_dir().join(format!(
-            "agent-vm-ancestor-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("agent-vm-ancestor-{}", std::process::id()));
         std::fs::create_dir_all(&root).expect("create temp root");
         let deep = root.join("a").join("b").join("file.img");
         assert_eq!(existing_ancestor(&deep).expect("ancestor"), root);
         std::fs::remove_dir_all(&root).expect("remove temp root");
     }
-}
-
-#[cfg(unix)]
-pub fn replace_file(
-    source: &std::path::Path,
-    destination: &std::path::Path,
-) -> crate::error::Result<()> {
-    std::fs::rename(source, destination)
-        .map_err(|error| crate::error::Error::io("atomically replace file", error))
 }
