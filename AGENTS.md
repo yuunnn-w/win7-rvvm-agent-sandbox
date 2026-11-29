@@ -71,7 +71,7 @@ feature 门是真实的构建依赖（`build.rs`）：`rvvm` 需要 `RVVM_DIR`�
 - 提交按主题拆分、短祈使句（见 `git log`），`git diff --check` 必须干净。
 - CI：`ci.yml` 在 push `main` 或 PR 时跑；`release.yml` 只在 `workflow_dispatch` 或 push 到 `main` 且改动 `Cargo.toml` 时跑，同 tag 的 release 不会被覆盖。
 - **不要写 job 级 `if: hashFiles(...)`**（`hashFiles` 只允许 step 级 `if` 与 cache key）。工作流文件一旦非法，GitHub 会无视 `branches`/`paths` 生成 0 秒、无 job 的假失败。
-- `import.yml`（`bootstrap-import`）已限定 **`branches: [main]` + `paths: [bootstrap-manifest]`**（`.github/workflows/import.yml:8-9`）。原因：GitHub 对 **tag 推送不评估 `paths` 过滤**（官方 workflow-syntax 文档），只写 `paths` 时任何 tag 推送都会跑这个作业——实测推 `v0.1.0` 就触发过一次，6 秒后失败在 `. ./bootstrap-manifest`（`.github/workflows/import.yml:24`，文件不存在，exit 1；它的全部历史只有那一次运行）。它执行的是 `git push --force origin "$EXPECTED_COMMIT":refs/heads/main`（line 31），会覆盖 `main`，所以 `branches` 过滤器是必须的，不要删。
+- 工作流只有 `ci.yml` 和 `release.yml` 两个。曾经还有一个 `bootstrap-import`（`import.yml`），它需要仓库里从未存在的 `bootstrap-manifest` / `bootstrap-parts`，因此从未生效，已删除。若将来要重建这种"通过受限文本通道导入已审阅历史"的机制，记住两件事：它做的是 `git push --force …:refs/heads/main`（会改写 `main`），并且 **GitHub 对 tag 推送不评估 `paths` 过滤**——必须同时写 `branches: [main]`，否则任何 tag 推送都会触发它。
 - 真实 Win7 SP1 未通过时，release 只能是 pre-release／工程验收版；不修改已发布产物，出新产物要升版本。
 
 ## 已知问题（别重复排查）
