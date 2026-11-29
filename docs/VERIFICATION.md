@@ -70,6 +70,7 @@
 7. `platform::existing_ancestor`：`--disk work.img`（不带目录的相对路径）失败并打印空路径 —— 两处重复实现合并为一个并补测试。
 8. Win7 审计把 Vista/2000 就有的 API 当 Win8+（CI 拒绝了一个合法 PE）；又把 subsystem `5.2`（比 Win7 更老，可运行）判为不合法 —— 两处都已修正，并让审计与构建门禁共用同一份清单。
 9. x86_64 的 musl 静态 C 路线缺 `crtbeginT.o/crtend.o/libgcc_eh.a`（Alpine 的 `libgcc-static` 只有共享变体）→ C/C++ 改走 glibc cross（实测可运行），musl sysroot 只保留给 Rust。
+10. 两次模板构想在第 528 字节（GPT 头 CRC）就分叉：`sfdisk` 每次随机生成**分区 UUID**。钉住之后前 1 MiB 完全一致，剩下的差异只在 ext4 超级块的时间字段（结论与验证方法见 `docs/SUPPLY_CHAIN.md`）。中途加的 `tune2fs -q -T` 是无效调用（tune2fs 没有 `-q`），它让打包在写文件系统之前就退出，于是出现过一次"两次构建字节一致"的假象——这正是必须用真实尺寸做对照的原因。
 
 ### 环境限制（不是产品缺陷）
 
