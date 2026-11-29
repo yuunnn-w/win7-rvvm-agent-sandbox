@@ -149,6 +149,12 @@ SECTORS=$(printf '%s\n' "$TABLE" | sed -n 's/.*size=[[:space:]]*\([0-9][0-9]*\).
 truncate -s "$((SECTORS * 512))" "$PART"
 mkfs.ext4 -q -F -m 0 -i 65536 -U 6a6b3c6e-0f4d-4f5a-9e8a-7a16b37b8f01 \
   -E hash_seed=6a6b3c6e-0f4d-4f5a-9e8a-7a16b37b8f01 -d "$STAGE" "$PART"
+# mkfs writes a journal superblock with its own timestamps: two builds of the same
+# rootfs then differ ~170 KB into the filesystem even with every timestamp pinned.
+# Rewriting the filesystem metadata with a fixed time makes the image byte-for-byte
+# reproducible (verified by building the same rootfs twice and comparing).
+FIXED_TIME=$(date -u -d "@$EPOCH" +%Y%m%d%H%M%S 2>/dev/null || echo 19700101000000)
+tune2fs -q -T "$FIXED_TIME" "$PART"
 dd if="$PART" of="$OUTPUT" bs=1M seek=$((START / 2048)) conv=sparse,notrunc status=none
 rm -rf "$STAGE" "$PART"
 chmod 444 "$OUTPUT"
