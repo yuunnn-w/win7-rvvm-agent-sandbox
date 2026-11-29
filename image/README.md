@@ -10,9 +10,19 @@
 
 2. 用 `scripts/build-kernel.sh` 得到内核 `Image`。
 3. 在可联网的 riscv64 构建来宾中运行 `provision-agent-dev.sh`，它会按 `agent-dev-packages.txt` 从 `AGENT_APK_REPOSITORY` 指向的受控快照安装，并把实际完整版本写入 `/etc/agent-packages.txt`。
-4. （可选，做 Windows 交叉编译时）在联网构建机上运行 `image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw"`，
-   它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 objs）。
-5. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，删除历史主机密钥，生成 raw sparse 模板。
+4. （做 Windows 交叉编译时）在联网构建机上运行 `image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw"`，
+   它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（默认只有 x86-64；
+   `MINGW_I686=1` 才加 32 位。`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 none，
+   理由见 `docs/WIN7-COMPAT.md`）。
+5. （做 x86_64 Linux 交叉编译时）运行 `image/build-x86-linux-sysroot.sh "$ROOTFS" musl gnu`：
+   解出 Alpine x86_64 的 musl sysroot 与 Debian 的 amd64-cross glibc sysroot，并安装
+   `x86_64-linux-{musl,gnu}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
+   clang22/lld22 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
+6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）`chroot "$ROOTFS" /bin/sh /tmp/preseed-rustup.sh`：
+   预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写
+   `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令。
+   实际预置内容记录在镜像的 `/etc/agent-rust-toolchains.txt`。
+7. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，把 chroot 的包装命令（`chroot-tool`、`agent-cross`、`agent-chroot-prepare`）与 `win7-check` 装进模板，为 chroot 写 bind 挂载，在内核命令行加 `rootflags=discard`，删除历史主机密钥，生成 raw sparse 模板。
 
 ```sh
 AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \

@@ -22,16 +22,27 @@ Alpine 3.24（以及 edge）的 riscv64 仓库**不提供 mingw-w64**。因此 W
 /opt/debian-mingw/usr/bin/x86_64-w64-mingw32-gcc   # C，64 位目标
 /opt/debian-mingw/usr/bin/x86_64-w64-mingw32-g++   # C++
 /opt/mingw/toolchain-x86_64-w64-mingw32.cmake      # CMake 工具链文件
-# 可选：MINGW_I686=1 加 32 位目标；YY_THUNKS=objs 才放 YY-Thunks（见 §4）
+# 默认只有 x86-64：32 位需要 MINGW_I686=1 重新构建 chroot（两套 runtime 各约 200 MB）
+# YY_THUNKS=objs|objs+lib 才会放 YY-Thunks，默认不放（见 §4）
 ```
 
+**在来宾里不要直接执行 chroot 路径下的程序**：来宾是 musl，chroot 里的二进制是 glibc 的，
+连动态加载器都不存在于宿主侧。模板为它们安装了同名包装命令（`guest/chroot-tool`），
+并用 `agent-chroot-prepare` 把宿主目录以相同绝对路径 bind 进 chroot，因此用法与普通
+命令没有区别：
+
 ```sh
-# 直接编译
-/opt/debian-mingw/usr/bin/x86_64-w64-mingw32-gcc -D_WIN32_WINNT=0x0601 \
-    -march=x86-64 -static -Wl,--subsystem,console:6.1 a.c -o a.exe && win7-check a.exe
+# 直接编译（/usr/local/bin 上的包装命令）
+x86_64-w64-mingw32-gcc -D_WIN32_WINNT=0x0601 -static \
+    -Wl,--subsystem,console:6.1 a.c -o a.exe && win7-check a.exe
 # CMake
-cmake -DCMAKE_TOOLCHAIN_FILE=/opt/mingw/toolchain-x86_64-w64-mingw32.cmake ..
+cmake -B build -DCMAKE_TOOLCHAIN_FILE=/opt/mingw/toolchain-x86_64-w64-mingw32.cmake
+# 需要 apt/glibc 生态时进入 chroot
+agent-cross
 ```
+
+x86_64 Linux 目标不走 chroot：那条路线用来宾自带的 clang/lld 加预置 sysroot，
+两条路线的对照与示例见 `docs/CROSS-BUILD.md`。
 
 ## 3. 各语言能不能产出 Win7 程序
 

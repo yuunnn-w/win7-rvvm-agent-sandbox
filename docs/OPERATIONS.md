@@ -78,6 +78,44 @@ redis-server --daemonize yes
 
 `agent` 账户已有 `subuid`/`subgid` 区间，rootless 容器可直接使用。若模板以 `AGENT_APK_OFFLINE_CACHE=1` 构建，`/opt/agent-apk-cache` 里存有已安装包的 `.apk` 与索引，误删文件后可以离线 `apk fix` 恢复。
 
+### 4.1 交叉编译（两条已预置的路线）
+
+完整用法见 `docs/CROSS-BUILD.md`。要点：
+
+```sh
+x86_64-w64-mingw32-gcc -D_WIN32_WINNT=0x0601 -static \
+    -Wl,--subsystem,console:6.1 a.c -o a.exe && win7-check a.exe   # Windows 7 x64
+x86_64-linux-musl-gcc a.c -o a.x86_64 && qemu-x86_64 ./a.x86_64    # x86_64 Linux（静态）
+GOOS=linux GOARCH=amd64 go build -o a.linux                          # Go 自带全部目标
+```
+
+chroot 里的编译器是 glibc 程序，来宾是 musl，因此这些命令是 `chroot-tool` 包装；
+它们要求把宿主目录 bind 进 chroot（`/etc/fstab` 预置 `/tmp`、`/home`、`/root`，
+当前工作目录由 `agent-chroot-prepare` 补，需要 root）。要 apt/glibc 生态就 `agent-cross`。
+
+### 4.2 Rust
+
+`cargo`/`rustc` 默认指向模板预置的 rustup 工具链（`/opt/rustup`，记录在
+`/etc/agent-rust-toolchains.txt`），`/usr/bin` 下发行版自带的 rust 保留为后备。
+产出 Win7 可用的 Rust 程序要走 nightly 的 tier-3 目标：
+
+```sh
+cargo +nightly-2026-11-28 build --release \
+    --target x86_64-win7-windows-gnu -Z build-std=std,panic_abort
+```
+
+### 4.3 断网带来的两个日常限制
+
+- **时间**：没有 NTP，时钟随宿主关机而漂移。构建时间戳、证书校验、SSH 主机密钥都会
+  受影响。每次开机后核对一次：`date`；纠正用 `date -s '2026-11-30 12:00:00'`
+  （或从宿主同步：`ssh` 会话里 `date -s "$(date -u '+%Y-%m-%d %H:%M:%S')"`）。
+  需要长期准确再考虑本地时间源，默认不装任何对时守护进程。
+- **暴露面**：来宾服务发布到宿主的同一地址，`0.0.0.0` 监听会被局域网看到；sshd 配置
+  里 `PasswordAuthentication yes` + `PermitRootLogin yes` 是为断网单机方便。只要这台机器
+  接了局域网，就应当只留密钥：在 `/etc/ssh/sshd_config.d/agent.conf` 里改为
+  `PasswordAuthentication no` 并确认 `/root/.ssh/authorized_keys` 已有公钥，然后
+  `/etc/init.d/sshd restart`。
+
 ## 5. 任意网络服务
 
 例如在 SSH shell 中启动：
@@ -105,6 +143,12 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 ```
 
 先正常停止 VM 再操作。恢复保留 `pre-restore`，重置保留 `pre-reset`。`--ephemeral` 创建临时副本并在退出删除。
+
+工作盘是稀疏文件：来宾里删除文件默认**不会**缩小宿主上的文件。模板把根文件系统挂载成
+带 `discard`（内核命令行 `rootflags=discard`，`/etc/fstab` 同步），删除会即时把空洞归还
+宿主，`agent-vm.exe inspect --disk …` 的 `allocated_bytes` 随即下降。批量清理之后想做
+一次彻底回收，用来宾里的 `agent-fstrim`（它是一次命令，不是定时任务）。关闭 discard 的
+办法是从内核命令行去掉 `rootflags=discard`；代价是工作盘只增不减，直到 `backup`/`reset`。
 
 日常文件迁移应使用 Xftp/SFTP，不要再从正在写入的虚拟盘中手工复制文件系统映像。
 

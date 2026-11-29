@@ -35,7 +35,7 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 
 ## 4. Alpine 模板
 
-部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（228 条，解析后安装 1273 个包 / 4.47 GiB），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、Rust（含 rustfmt/clippy/rust-analyzer）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy）、Node/npm/typescript/pnpm、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。实测：解析为 1273 包 / 4578 MiB，provisioning 后 rootfs 占用 4.7 GiB、86,136 文件；默认模板与默认工作盘因此提高到 16 GiB（raw 稀疏文件，实际只按写入量占盘，实测模板占 6.4 GiB）。
+部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（243 条，解析后的包数与实际占用见 `docs/VERIFICATION.md`），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、调试与性能分析（gdb、lldb、valgrind、bpftrace、strace、perf）、静态分析与文档（cppcheck、bear、doxygen）、Rust（含 rustfmt/clippy/rust-analyzer/rustup）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy/pandas）、Node/npm/typescript/pnpm、Ruby、PHP 8.4、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。实测：解析为 1273 包 / 4578 MiB，provisioning 后 rootfs 占用 4.7 GiB、86,136 文件；默认模板与默认工作盘因此提高到 16 GiB（raw 稀疏文件，实际只按写入量占盘，实测模板占 6.4 GiB）。
 
 生态兼容层同样一次性预置，且不新增常驻进程：`gcompat` 运行预编译 glibc 二进制；`podman`/`buildah`/`skopeo`/`crun`/`passt` 可 `podman load` 离线镜像 tar；`debootstrap`+`dpkg` 在来宾里构建 Debian chroot（glibc/apt 生态）；`qemu` 提供跨架构模拟。rootless 容器所需的 `subuid`/`subgid` 区间由 provision 写入 `agent` 账户。
 
@@ -49,9 +49,27 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
   ROOTFS KERNEL_IMAGE agent-template.img agent.pub root.pub root.hash agent.hash
 ```
 
-Windows 交叉编译用的是另一个 chroot：先在联网的构建机上运行
-`image/build-mingw-chroot.sh <rootfs>/opt/debian-mingw`（Debian trixie riscv64 minbase + mingw-w64），
-`build-template.sh` 会把 CMake 工具链文件与 `win7-check` 一并装进模板。规则与第三方库取舍见 `docs/WIN7-COMPAT.md`。
+交叉工具链在构建期一次性生成，全部随模板进入断网机器：
+
+```sh
+# Windows：Debian trixie riscv64 chroot + mingw-w64（Alpine 的 riscv64 仓库没有它）
+image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw" \
+  https://mirrors.tuna.tsinghua.edu.cn/debian/
+# x86_64 Linux：解出 musl 与 glibc 两套 sysroot，编译器用来宾自带的 clang/lld
+AGENT_DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian/ \
+  image/build-x86-linux-sysroot.sh "$ROOTFS" musl gnu
+# Rust：预置 stable 与钉住的 nightly（含 rust-src）+ Windows/x86_64-Linux 目标 std
+chroot "$ROOTFS" /bin/sh /tmp/preseed-rustup.sh     # RUSTUP_DIST_SERVER 可指向 rsproxy.cn
+```
+
+`build-template.sh` 把 CMake 工具链文件、`win7-check` 审计脚本、`agent-cross`、
+`agent-chroot-prepare` 和 `chroot-tool` 包装命令装进模板，并为 chroot 在 `/etc/fstab`
+里写三条 bind 挂载。分层的理由与明确不做的部分（32 位、嵌入式）见
+`docs/adr/0005-cross-compile-topology.md`；Windows 的规则见 `docs/WIN7-COMPAT.md`。
+
+下载主机只是偏好，不是正确性输入：`scripts/build-kernel.sh` 的 `AGENT_LINUX_MIRROR`、
+`image/build-x86-linux-sysroot.sh` 的 `AGENT_ALPINE_X86_MIRROR`／`AGENT_DEBIAN_MIRROR`
+都可以指向国内镜像，归档一律按 SHA-256 或包索引校验。
 
 公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 16 GiB。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
 

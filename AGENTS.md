@@ -21,6 +21,8 @@
 15. 启动容量必须 >= raw／文件系统逻辑容量和 ext4 实际已用空间的 120%，按 MBR/GPT 分区偏移检查。
 16. 实际验证必须区分 core、真实代理、完整 RVVM 链接、真实来宾、Wine 和真实 Win7。
 17. 部署机完全断网：来宾需要的编译器、语言运行时、库与常用服务必须在模板里装全，运行期不依赖任何网络安装。扩展生态只能增加磁盘占用，不能增加开机自启服务或常驻进程——那才是性能代价。
+18. musl 来宾不能直接 exec chroot 里的 glibc 程序：交叉工具链一律通过 `chroot-tool` 包装（按 `$0` 选程序）＋ `agent-chroot-prepare` 的同路径 bind 访问。chroot 只提供编译器与目标运行时，构建系统用来宾原生的 make/cmake/ninja。
+19. 空间回收只有一条自动路径：根挂载带 `discard`（内核命令行 `rootflags=discard`）。`agent-fstrim` 是手动深度回收，不排程、不启服务。
 
 ## 代码结构
 
@@ -38,11 +40,23 @@ src/platform/           Win32/Unix 文件锁、稀疏和 TRIM
 csrc/rvvm_shim.c        RVVM 板卡、NVMe、串口和私有控制端口
  guest/agent-control    来宾 socket 枚举、控制与数据代理（唯一项目代理）
  guest/win7-check       对生成的 PE 做 Windows 7 导入审计（禁用 API/运行时清单与 build-win7.sh 保持一致）
- image/build-mingw-chroot.sh 构建期生成 Debian riscv64 chroot，提供 mingw-w64 交叉链```
+ guest/agent-cross      打开交叉工具链 chroot（不运行任何服务）
+ guest/agent-chroot-prepare 把宿主目录以同一路径 bind 进 chroot
+ guest/chroot-tool      按 $0 选择 chroot 内程序，让包装命令保持普通名字
+ image/build-mingw-chroot.sh 构建期生成 Debian riscv64 chroot，提供 mingw-w64 交叉链
+ image/build-x86-linux-sysroot.sh 解出 x86_64 Linux 的 musl/glibc sysroot 并安装 clang 包装命令
+ image/preseed-rustup.sh 构建期预置 Rust 工具链、rust-src 与交叉目标 std
+```
 
 `guest/agent-control` 是 root 系统服务，因为发现所有用户的 socket 和处理端口冲突需要它；它**不是 SSH 登录路径**。普通 SSH/SFTP 从来宾 sshd 直接进入 Linux，不经过该代理。
 
-来宾可以交叉编译 Windows 程序（chroot + MinGW-w64 + `win7-check`）。chroot 只在构建期出现，不提供任何服务或守护进程；Windows 目标的规则见 `docs/WIN7-COMPAT.md`。
+来宾可以交叉编译两类产物：Windows（Debian chroot 里的 MinGW-w64 + `win7-check` 审计）与
+x86_64 Linux（自带的 clang22/lld22 + 预置 sysroot，musl 静态或 glibc 动态）。chroot 与
+sysroot 只在构建期出现，不提供任何服务或守护进程；用法见 `docs/CROSS-BUILD.md`，
+Windows 目标的规则见 `docs/WIN7-COMPAT.md`，为什么这样分层（包括明确不做的 32 位与
+嵌入式）见 `docs/adr/0005-cross-compile-topology.md`。内核线、发行版、默认容量与
+端口冲突语义的取舍在 `docs/adr/`。
+
 ## 验证
 
 ```sh
