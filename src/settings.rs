@@ -225,11 +225,18 @@ impl Settings {
     }
 
     fn portable_path(&self, disk: &Path) -> String {
-        let path = disk.strip_prefix(&self.base).unwrap_or(disk);
-        path.components()
-            .map(|component| component.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/")
+        match disk.strip_prefix(&self.base) {
+            Ok(relative) => relative
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().replace('\\', "/"))
+                .collect::<Vec<_>>()
+                .join("/"),
+            // Not under the config directory: on Windows current_exe() can hand back a
+            // verbatim base, so this also happens for a disk in the same directory.
+            // Keep the given path instead of rebuilding it from components, which used
+            // to write a broken "D:/\/Code/..." value into agent-vm.ini.
+            Err(_) => disk.display().to_string(),
+        }
     }
 }
 
@@ -323,6 +330,30 @@ pub fn derived_disk(base: &Path, image: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn path_outside_the_config_dir_is_written_verbatim() {
+        // A verbatim Windows base (current_exe() can return one) must not turn a
+        // same-directory disk into "D:/\/Code/..." inside agent-vm.ini.
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            "[paths]
+disk = work/img.img
+",
+        )
+        .unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        let outside = Path::new("/somewhere/else/img.img");
+        let rendered = settings.portable_path(outside);
+        assert_eq!(rendered, outside.display().to_string());
+        let inside = settings.base.join("work").join("img.img");
+        assert_eq!(settings.portable_path(&inside), "work/img.img");
+        std::fs::remove_dir_all(&directory).ok();
+    }
 
     #[test]
     fn config_defaults_paths_and_disk_update() {

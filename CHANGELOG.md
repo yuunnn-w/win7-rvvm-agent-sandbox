@@ -17,6 +17,7 @@
 - 真正原因：Alpine 的 `gptfdisk` 包只装 `gdisk`/`cgdisk`/`fixparts`，**没有 `sgdisk`**，而 `agent-growdisk` 调的正是 `sgdisk -e`。改为用 util-linux 的 `sfdisk` 重放分区表（保留 disk/partition UUID，把备份 GPT 移到新末尾），并用 `blockdev --getsz` 与 `last-lba` 校验结果——因为根分区占用时 `BLKRRPART` 必然失败，不能只看退出码。
 - 预置清单补 `e2fsprogs-extra`：Alpine 3.24 把 `resize2fs` 放在这个包里，而 `e2fsprogs` 里没有。真实启动证明没有它 `agent-growdisk` 会在 growpart 之后失败，磁盘扩容等于不可用。
 - 已知偏差：`--console stdio` 把 stdin 接到从固件开始的串口上，U-Boot 的 autoboot 会被输入打断并把命令当 U-Boot 命令解析。用串口做自动救援要等 Linux 起来后再输入，文档需说明。
+- Windows 路径回归：`Settings::portable_path` 在 `strip_prefix` 失败时用组件重拼路径，而 `current_exe()` 在 Windows 上返回 verbatim 形式（`\?\D:\...`），于是把 `D:/\/Code/...` 这种损坏值写进 `agent-vm.ini`，之后不带参数的 `ports`/`health`/`stop` 全部失败。现在只在该前缀下才转相对路径，否则原样保留；补了单元测试。
 - `ports` 在没有任何已发布服务时不再报 “read ports status …: No such file”：状态文件缺失按空列表处理（来宾还没枚举过 socket 是正常状态），并补了单元测试。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。
