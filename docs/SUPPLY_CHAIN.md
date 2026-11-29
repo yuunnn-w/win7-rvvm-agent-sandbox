@@ -66,6 +66,17 @@ Alpine 在 point release 之间不更新工具链（3.24.x 期间 gcc/clang 版�
   （`c075f625…`，且跨两个提交都一致）——那才是发布产物按 sha 校验的依据。跨机器
   （CI 与本地）不承诺字节一致：工具链与链接器环境不同。
 
+## 来宾日志里的 "RVVM v0.2.0-gxxxxxxx" 不是上游版本
+
+真实启动的串口横幅是 `Platform Name : RVVM v0.2.0-g0697cc3`、`Machine model: RVVM v0.2.0-…`。
+这个字符串是 RVVM 构建时用 `git describe` 得到的**版本描述**，在离线 tar.gz 上没有上游 tag 时退化成本仓库
+的最近 tag + 短哈希——`g0697cc3` 是**本仓库当时的 HEAD**，不是 RVVM 的提交。它不影响行为。
+
+要核对真正的 RVVM 版本，看宿主侧 `agent-vm --version` 的第二行 `rvvm=<commit>`，它与本文件"固定输入"表里
+钉住的提交一致；`docs/SUPPLY_CHAIN.md` 的哈希才是权威。是否改钉到上游 release tag：不改——上游没有可用的
+riscv64 静态库发布，且我们的 shim 依赖其源码内布局（见 `scripts/build-rvvm.sh` 的对象清单检查）。
+
+
 ## 已移除组件
 
 0.2.0 不再构建或链接 libssh2、mbedTLS，不再有 RVVM fail-closed TAP 补丁。SSH 服务由来宾 Alpine OpenSSH 包提供，宿主管理面不链接密码库。
