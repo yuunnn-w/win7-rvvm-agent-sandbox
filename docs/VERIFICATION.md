@@ -95,9 +95,52 @@
 但它们都发生在同一台机器上还有另一条验收链在跑的时候，机制一致。**结论：不是启动路径的缺陷；
 `start` 的诊断输出（`e8d5fbd`）正是让这件事可读的原因。**
 
-### 已定位：`stop` 之后 VM 进程可能不会立刻消失
+### 已定位并修复：`stop` 应答了，但来宾不关机
 
-（本节结论来自 2026-11-30 的对照实验，见下）
+复现（干净启动的 VM，22:48）：`agent-vm stop` → 宿主打印 `agent-vm: poweroff reply: {"ok":true}` →
+**600 秒后** `stop_rc=6`；串口里既没有 `agent-control: poweroff requested`，也没有任何 OpenRC 关机迹象。
+
+排除掉的解释，都是实测：
+
+- 来宾的关机路径没问题：在来宾里执行与代理**完全相同**的调用
+  （`python3` + `subprocess.run(["/bin/sh","-c","sync; /sbin/poweroff"])`）后，约 5 秒串口就出现
+  `The system is going down NOW! → Sent SIGTERM → Requesting system poweroff → reboot: Power down`，
+  `/opt/debian-mingw/*` 的 bind 挂载也正常卸载。
+- 代理的 stderr 没问题：`/proc/<pid>/fd/2 -> /dev/console`，而它启动时从同一个 fd 打印的
+  `agent-control: ready; ...` 确实出现在宿主的串口日志里。
+- 不是资源限制：`Threads: 3`、`threads-max 15957`、`ulimit -u 7978`。
+
+定位手段：把 `strace -f -e trace=clone,execve,wait4,reboot` 挂到来宾代理上，再从宿主的私有控制端口
+直接发一帧 `{"op":"poweroff"}`。应答回来了（`{"ok":true}`），线程确实被创建了（一串
+`clone(...) = 7xx`），但**没有任何 `execve`，也没有 `reboot` 系统调用**——也就是说那个 daemon 线程的
+函数体根本没执行。请求死在"已应答"和"已执行"之间。
+
+修复：关机命令改为在**收到请求的那个连接里直接起**（`subprocess.Popen`，不等待），日志移到动作之后、
+并且写成尽力而为（控制台不排空也不能挡住关机）；`tests/test_guest.py` 加了一条断言"效果"而不是"应答"
+的回归测试（`AGENT_CONTROL_POWEROFF` 可换成桩命令，测试不会真关机）。
+
+### 已定位并修复：来宾关机后宿主 VM 进程不结束
+
+同一轮里另一个独立缺陷：来宾已经 `reboot: Power down`，宿主的 `agent-vm.exe` 却还在——实例记录按预期
+删除了，工作集降到约 12 MB，但有一个线程稳定占满一个核；`taskkill /F` 与 `Stop-Process -Force` 都返回
+"没有此进程的实例正在运行"而进程仍然在。更早留下的三个这样的进程在**近 10 小时后仍然存在**，
+各自累计 CPU 3.3 万秒。它们仍然持有磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。
+
+修复：`run` 路径在虚拟机已释放、锁已归还之后调用 `platform::terminate_self`，Windows 上直接向操作系统
+请求结束进程（不再依赖 C 运行时的退出路径）；Unix 仍是普通的 `process::exit`。这条也解释了之前记为
+"未解决"的那类噪声：见下。
+
+### 已定位：先前记录的"`start` 偶发早期退出"来自并发的验收脚本
+
+上一节那条"未解决"（`background VM exited during startup: exit code 1`、串口停在 U-Boot autoboot）
+在本轮拿到了机制：**两条验收链同时在跑**（`chain.sh` 的两个实例加一条更早的 `run-all.sh`），
+每个阶段开头的 `taskkill /IM agent-vm.exe //F` 按映像名杀进程，把另一条链刚启动的后台 VM 一起杀掉了。
+退出码 1 是被外部终止的结果，不是本项目任何返回路径；串口停在 autoboot 只是"被杀时刚好引导到那里"。
+同一时刻 `rm` 那些工作盘报 `Device or resource busy` 也是同一个原因；同一条链里那次
+`stop_rc=1` 同样是它的 `stop` 进程被别的脚本杀掉了。
+
+处理：验收改成**单条串行链 + 前值守卫**（先 `agent-vm stop`，再确认没有 VM 尺寸的 `agent-vm.exe`，
+否则直接中止而不是继续测量）。因此下面 §的 20 次启停统计是在没有并发干扰的前提下得到的。
 
 
 

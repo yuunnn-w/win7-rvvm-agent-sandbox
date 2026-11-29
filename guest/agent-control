@@ -26,6 +26,9 @@ ALLOWED_SERVICE_PIDS = {
     if value
 }
 WORKDIR = Path(os.environ.get("AGENT_CONTROL_WORKDIR", "/run/agent-vm"))
+# The command that actually powers the machine off. It is a value rather than a literal
+# only so the tests can observe the request without shutting the test host down.
+POWEROFF_COMMAND = os.environ.get("AGENT_CONTROL_POWEROFF", "sync; /sbin/poweroff")
 # Test-only mapping simulates distinct guest/host network namespaces on one host.
 TEST_PORT_MAP = {
     int(public): int(private)
@@ -286,35 +289,31 @@ def handle(stream):
     elif operation == "poweroff":
         send_ok(stream)
         stream.flush()
-        threading.Thread(target=power_off, daemon=True).start()
+        power_off()
     else:
         raise ValueError("unknown control operation")
 
 
+def log(message):
+    # The service's log is the guest console. A console that is slow or not draining must
+    # never stand between a request and its effect, so every log call is best effort.
+    try:
+        print(message, file=sys.stderr, flush=True)
+    except Exception:
+        pass
+
+
 def power_off():
-    # busybox poweroff is /sbin/poweroff, and /sbin is not on this service's PATH.
-    # The previous bare `poweroff` inside sh -c failed silently (check=False), so
-    # `agent-vm stop` never shut the guest down. Log every step: a poweroff that
-    # is accepted but has no visible effect is otherwise impossible to diagnose.
-    print("agent-control: poweroff requested", file=sys.stderr, flush=True)
-    result = subprocess.run(
-        ["/bin/sh", "-c", "sync; /sbin/poweroff"],
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    print(
-        f"agent-control: poweroff rc={result.returncode} "
-        f"stdout={result.stdout.strip()[:4096]} stderr={result.stderr.strip()[:4096]}",
-        file=sys.stderr,
-        flush=True,
-    )
-    if result.returncode != 0:
-        print(
-            f"agent-control: poweroff failed rc={result.returncode}: {result.stderr.strip()}",
-            file=sys.stderr,
-            flush=True,
-        )
+    # busybox poweroff is /sbin/poweroff, and /sbin is not on this service's PATH, so the
+    # earlier bare `poweroff` inside `sh -c` failed silently and `agent-vm stop` never shut
+    # the guest down. It is started without waiting: the reply is already flushed, and the
+    # command's own `sync` may take seconds.
+    #
+    # This used to run in a daemon thread. On a real VM the reply came back but the thread
+    # body never executed, so `stop` waited its whole budget with the guest still running -
+    # the request is now made in the connection that received it.
+    subprocess.Popen(["/bin/sh", "-c", POWEROFF_COMMAND])
+    log("agent-control: poweroff requested")
 
 
 def client(stream):

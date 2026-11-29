@@ -94,6 +94,11 @@ class GuestIntegration(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="agent-guest-test-")
         environment = os.environ.copy()
         environment["AGENT_CONTROL_WORKDIR"] = self.temporary.name
+        # The shutdown command is stubbed so a control-plane test cannot power off the host
+        # that runs it; test_control_poweroff... asserts on the marker the stub writes.
+        environment["AGENT_CONTROL_POWEROFF"] = (
+            f'printf requested > "{self.temporary.name}/poweroff-requested"'
+        )
         self.process = subprocess.Popen(
             [sys.executable, str(ROOT / "guest/agent-control")],
             env=environment,
@@ -120,6 +125,21 @@ class GuestIntegration(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.process.kill()
         self.temporary.cleanup()
+
+    def test_control_poweroff_reaches_the_shutdown_command(self):
+        # A real VM showed the failure this guards: the control call answered {"ok":true}
+        # and the guest stayed running, because the shutdown was handed to a thread that
+        # never ran. The reply is not the thing to assert on - the effect is.
+        stream = connect()
+        try:
+            call(stream, {"op": "poweroff"})
+        finally:
+            stream.close()
+        marker = Path(self.temporary.name) / "poweroff-requested"
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(marker.read_text(encoding="utf-8"), "requested")
 
     def test_enumeration_and_real_tcp_udp_tunnels(self):
         stream = connect()

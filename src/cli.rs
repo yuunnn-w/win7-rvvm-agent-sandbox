@@ -11,7 +11,7 @@ use crate::settings::{self, Settings};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const HELP: &str = r#"agent-vm 0.2.0 — a simple transparent riscv64 Linux VM
+const HELP: &str = r#"agent-vm — a simple transparent riscv64 Linux VM
 
 NO-ARGUMENT USE:
   agent-vm reads agent-vm.ini beside the executable. On first launch it writes

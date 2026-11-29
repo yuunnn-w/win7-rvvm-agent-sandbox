@@ -39,18 +39,20 @@
 
 ## 结束不掉的 VM 进程（Windows）
 
-实测出现过这种状态：任务管理器里有 `agent-vm.exe`，工作集只有 10 MB 左右，但 CPU 稳定占满一个核，
-`taskkill /F` 与 `Stop-Process -Force` 都说"没有此进程的实例正在运行"却仍然列在进程表里，
-它占着的工作盘 `rm` 报 `Device or resource busy`，新的 `start` 报退出码 5（全局锁/磁盘锁被占）。
+**现在的行为**：来宾关机后，宿主侧的 VM 进程在释放虚拟机、删除实例记录、释放锁之后**直接向操作系统请求结束自己**
+（不再走 C 运行时退出路径）。这是 0.3.0 增补里修的缺陷：在此之前，一个已经 `reboot: Power down` 的来宾会留下
+一个进程——实例记录已删除、常驻约 12 MB、一个线程占满一个核，而且 `taskkill /F` 与 `Stop-Process -Force`
+都结束不了它（返回"没有此进程的实例正在运行"）。这样的进程仍占着磁盘锁与全局锁，于是下一次 `start`
+报退出码 5（Busy）。实测里见过三个这样的进程存活了近 10 小时、累计 CPU 3.3 万秒。
 
-- 它是什么：一个停在 U-Boot `Hit any key to stop autoboot` 的来宾——客户机没有继续引导，所以内存没有涨起来；
-  模拟线程还在自转，所以 CPU 是满的。
-- 为什么杀不掉：进程里有线程处于内核态等待时，Windows 的终止请求不会生效；这种对象只能等它自己退出或重启机器。
-- 怎么避免：结束 VM 只用 `agent-vm stop`（走控制通道，来宾自己关机），不要用 `taskkill`；
-  验收脚本一次只跑一条。`taskkill /IM agent-vm.exe /F` 按映像名杀会连带杀掉**别的**脚本刚启动的后台 VM，
-  表现就是 `start` 报"background VM exited during startup: exit code 1"，串口停在 autoboot 处截断——
-  这是测试脚手架互相打断，不是启动路径的缺陷（`start` 现在会把子进程 stderr 落到
-  `<instance>.start.log` 并在错误里给出退出码含义，见 `docs/VERIFICATION.md`）。
+如果还是看到一个杀不掉、CPU 恒定的 `agent-vm.exe`，那是另一种情况：**来宾停在 U-Boot
+`Hit any key to stop autoboot`**，从未继续引导（所以内存不涨、CPU 满）。它同样占着锁；只能等它自己退出或重启机器。
+避免办法是结束 VM 只用 `agent-vm stop`，不要用 `taskkill`，并且一次只跑一个 VM。
+
+脚本里尤其不要用 `taskkill /IM agent-vm.exe /F`：它按映像名杀，会连带杀掉**别的**脚本刚启动的后台 VM，
+表现就是 `start` 报"background VM exited during startup: exit code 1"、串口停在 autoboot 处截断——
+这是测试脚手架互相打断，不是启动路径的缺陷（`start` 会把子进程 stderr 落到 `<instance>.start.log`
+并在错误里给出退出码含义，见 `docs/VERIFICATION.md`）。
 
 ## 磁盘
 
