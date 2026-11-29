@@ -96,20 +96,31 @@ def artifact(channel, component, triple):
     return target["xz_url"], target.get("xz_hash", "")
 
 
-def unpack(archive, into):
-    """Rust component tarballs hold one top directory; its contents are the prefix."""
-    with tarfile.open(archive) as tar:
-        tops = {m.name.split("/", 1)[0] for m in tar.getmembers() if "/" in m.name}
+def install_bundle(archive, prefix):
+    """A rust dist tarball is a rust-installer bundle: run its own install.sh.
+
+    Unpacking it by hand leaves rustc/, cargo/ and rust-std-*/ as sibling
+    directories, which is not the layout rustc and rustup expect (bin/,
+    lib/rustlib/<triple>/lib, lib/rustlib/manifest-*). The bundle's installer is
+    what rustup itself runs, so it is what produces a valid toolchain directory.
+    """
+    stage = tempfile.mkdtemp(prefix="bundle-")
+    try:
+        with tarfile.open(archive) as tar:
+            tar.extractall(stage, filter="data")
+        tops = [d for d in os.listdir(stage) if os.path.isdir(os.path.join(stage, d))]
         if len(tops) != 1:
-            sys.exit(f"unexpected layout in {archive}: {sorted(tops)}")
-        top = tops.pop() + "/"
-        members = []
-        for member in tar.getmembers():
-            if not member.name.startswith(top) or member.name == top:
-                continue
-            member.name = member.name[len(top):]
-            members.append(member)
-        tar.extractall(into, members=members, filter="data")
+            sys.exit(f"unexpected layout in {archive}: {sorted(os.listdir(stage))}")
+        bundle = os.path.join(stage, tops[0])
+        installer = os.path.join(bundle, "install.sh")
+        if not os.path.exists(installer):
+            sys.exit(f"{archive} has no install.sh")
+        subprocess.run(
+            ["sh", installer, "--prefix", prefix, "--disable-sudo"],
+            check=True, stdout=subprocess.DEVNULL,
+        )
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def install(channel, component, triple, into, work, label):
@@ -120,7 +131,7 @@ def install(channel, component, triple, into, work, label):
     url, want = found
     archive = download(url, work)
     check_hash(archive, want, label)
-    unpack(archive, into)
+    install_bundle(archive, into)
     os.remove(archive)
     total = sum(
         os.path.getsize(os.path.join(root, f)) for root, _, fs in os.walk(into) for f in fs
@@ -148,6 +159,15 @@ def place(rootfs, name, work):
         install(channel, "rust-std", triple, into, work, f"rust-std {triple}")
     if "nightly" in name:
         install(channel, "rust-src", "*", into, work, "rust-src (-Z build-std)")
+    # Fail here rather than in the guest: a toolchain directory without its binaries
+    # or its host std is not a toolchain, no matter what rustup says later.
+    for required in (
+        os.path.join(into, "bin", "rustc"),
+        os.path.join(into, "bin", "cargo"),
+        os.path.join(into, "lib", "rustlib", HOST, "lib"),
+    ):
+        if not os.path.exists(required):
+            sys.exit(f"placed toolchain {name} is missing {required}")
     return version
 
 
@@ -157,22 +177,35 @@ def record(rootfs):
         print("AGENT_RUST_NO_CHROOT=1: skipping the rustup step")
         return
     names = [f"{name}-{HOST}" for name in toolchains()]
+    # rustup-init only installs the proxy commands; the toolchains are already on disk.
     script = [
         "set -eu",
         f"export RUSTUP_HOME={RUSTUP_HOME} CARGO_HOME={CARGO_HOME} PATH={CARGO_HOME}/bin:$PATH",
-        # Only used if rustup decides it must look something up; the toolchains are
-        # already on disk, so this normally costs no traffic at all.
-        f"export RUSTUP_DIST_SERVER={dist_base()} RUSTUP_UPDATE_ROOT={dist_base()}/rustup",
         "test -x /usr/bin/rustup-init || { echo 'rustup-init missing: install the rustup package'; exit 1; }",
         "/usr/bin/rustup-init -y --no-modify-path --profile minimal --default-toolchain none",
-        "rustup set auto-self-update disable || true",
     ]
-    for name in names:
-        script.append(f"test -d {RUSTUP_HOME}/toolchains/{name}")
-    if names:
-        script.append(f"rustup default {names[0]}")
-        script.append("rustup toolchain list --verbose")
     subprocess.run(["chroot", rootfs, "/bin/sh", "-c", "\n".join(script)], check=True)
+    # The default is recorded here rather than with `rustup default`, which would treat
+    # a directory it cannot match to its own metadata as "not installed" and re-download
+    # it. settings.toml is a plain file; the format below is what rustup 1.29 writes.
+    settings = os.path.join(rootfs, RUSTUP_HOME.lstrip("/"), "settings.toml")
+    if not names:
+        return
+    with open(settings, "w", encoding="utf-8") as out:
+        out.write('version = "12"\n')
+        out.write(f'default_toolchain = "{names[0]}"\n')
+        out.write('profile = "minimal"\n')
+        out.write("\n[overrides]\n")
+    verify = [
+        "set -eu",
+        f"export RUSTUP_HOME={RUSTUP_HOME} CARGO_HOME={CARGO_HOME} PATH={CARGO_HOME}/bin:$PATH",
+        "rustup set auto-self-update disable || true",
+        "rustup toolchain list --verbose",
+        "rustc --version",
+        "cargo --version",
+        "rustup target list --installed",
+    ]
+    subprocess.run(["chroot", rootfs, "/bin/sh", "-c", "\n".join(verify)], check=True)
 
 
 def cargo_config(rootfs):
@@ -226,7 +259,7 @@ def audit(rootfs, versions):
         rustlib = os.path.join(path, "lib", "rustlib")
         stds = sorted(
             d for d in os.listdir(rustlib) if os.path.isdir(os.path.join(rustlib, d, "lib"))
-        )
+        ) if os.path.isdir(rustlib) else []
         lines.append(f"toolchain {triple} version={version} bytes={total}")
         lines += [f"  target std {s}" for s in stds]
         if os.path.isdir(os.path.join(rustlib, "src", "rust")):
