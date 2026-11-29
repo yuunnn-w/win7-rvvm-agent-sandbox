@@ -165,7 +165,7 @@ eigen-dev
 glm-dev
 boost-dev
 openblas-dev
-lapack
+# lapack 与 openblas 提供的 liblapack 互斥（apk add 会拒绝同时安装），保留 openblas 实现
 arpack
 gsl
 fftw-dev

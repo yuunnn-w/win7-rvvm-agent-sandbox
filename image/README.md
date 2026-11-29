@@ -13,11 +13,11 @@
 4. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，删除历史主机密钥，生成 raw sparse 模板。
 
 ```sh
-AGENT_VM_DISK_SIZE_GIB=16 image/build-template.sh \
+AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
   ROOTFS KERNEL_IMAGE agent-template.img agent.pub root.pub root.hash agent.hash
 ```
 
-除前三项外，认证参数均可省略。磁盘大小默认 8 GiB，必须为正整数。
+除前三项外，认证参数均可省略。磁盘大小默认 16 GiB（raw 稀疏文件，只按实际写入占用磁盘），必须为正整数。
 
 ## 预置规模
 

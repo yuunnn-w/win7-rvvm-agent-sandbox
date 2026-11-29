@@ -36,7 +36,7 @@ disk_size_gib = 8
 ## 2. 硬件配置
 
 ```text
-显式命令行 > agent-vm.ini > 内置默认值（2 vCPU、2048 MiB、8 GiB）
+显式命令行 > agent-vm.ini > 内置默认值（2 vCPU、2048 MiB、16 GiB）
 ```
 
 例如：

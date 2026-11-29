@@ -1,6 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
-# Run only inside the disposable RVVM build guest as root, with explicitly enabled NAT.
+# Run as root inside the disposable RVVM build guest (with NAT enabled), or inside an
+# emulated chroot of a riscv64 Alpine rootfs on any build host.
 set -eu
 [ "$(id -u)" = 0 ] || { echo 'must run as root in the build guest' >&2; exit 1; }
 # The target must be a riscv64 rootfs; the host may be a real riscv64 guest or an

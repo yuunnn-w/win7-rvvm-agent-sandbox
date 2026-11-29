@@ -66,7 +66,7 @@ RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿
 
 ## 7. 配置、实例与启动决策
 
-无参数 exe 读取同目录 `agent-vm.ini`。文件不存在时生成 `[vm]` 默认 2 vCPU、2048 MiB、8 GiB 和空的 `[paths]` 示例，然后退出。已有文件但没有任何 image/disk 来源时拒绝启动。
+无参数 exe 读取同目录 `agent-vm.ini`。文件不存在时生成 `[vm]` 默认 2 vCPU、2048 MiB、16 GiB 和空的 `[paths]` 示例，然后退出。已有文件但没有任何 image/disk 来源时拒绝启动。
 
 硬件只来自显式命令行、配置文件和内置默认值，依次覆盖；不写入工作盘。配置相对路径以配置目录为基准。只有 image 时派生 `disk/<镜像名>.work.img` 并原子回写 disk；已有 disk 总是优先于 image；缺失 disk 且 image 不存在时拒绝启动。
 

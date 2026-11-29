@@ -35,7 +35,7 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 
 ## 4. Alpine 模板
 
-部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（229 条，按依赖闭包约 866 包），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、Rust（含 rustfmt/clippy/rust-analyzer）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy）、Node/npm/typescript/pnpm、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。索引计算的安装闭包约 1.47 GiB（下界，未含纯共享库依赖），默认 8 GiB 模板余量充足。
+部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（229 条，按依赖闭包约 866 包），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、Rust（含 rustfmt/clippy/rust-analyzer）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy）、Node/npm/typescript/pnpm、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。索引计算的安装闭包约 1.47 GiB（下界，未含纯共享库依赖），实测安装闭包见 `docs/VERIFICATION.md`；默认模板大小已相应提高到 16 GiB（稀疏文件，不预占磁盘）。
 
 生态兼容层同样一次性预置，且不新增常驻进程：`gcompat` 运行预编译 glibc 二进制；`podman`/`buildah`/`skopeo`/`crun`/`passt` 可 `podman load` 离线镜像 tar；`debootstrap`+`dpkg` 在来宾里构建 Debian chroot（glibc/apt 生态）；`qemu` 提供跨架构模拟。rootless 容器所需的 `subuid`/`subgid` 区间由 provision 写入 `agent` 账户。
 
@@ -45,11 +45,11 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 将 provisioned rootfs 取出后：
 
 ```sh
-AGENT_VM_DISK_SIZE_GIB=16 image/build-template.sh \
+AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
   ROOTFS KERNEL_IMAGE agent-template.img agent.pub root.pub root.hash agent.hash
 ```
 
-公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 8 GiB。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
+公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 16 GiB。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
 
 OpenSSH 自带 SFTP subsystem，不安装 agent 文件传输服务。
 

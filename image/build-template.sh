@@ -9,7 +9,7 @@ AGENT_PUB=${4:-}
 ROOT_PUB=${5:-}
 ROOT_HASH_FILE=${6:-}
 AGENT_HASH_FILE=${7:-}
-DISK_GIB=${AGENT_VM_DISK_SIZE_GIB:-8}
+DISK_GIB=${AGENT_VM_DISK_SIZE_GIB:-16}
 case "$DISK_GIB" in
     ''|*[!0-9]*|0) echo 'AGENT_VM_DISK_SIZE_GIB must be a positive integer' >&2; exit 2 ;;
 esac

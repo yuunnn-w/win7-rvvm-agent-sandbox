@@ -15,7 +15,7 @@ impl Default for Hardware {
         Self {
             cpus: 2,
             memory_mib: 2048,
-            disk_size_gib: 8,
+            disk_size_gib: 16,
         }
     }
 }
@@ -41,7 +41,7 @@ const DEFAULT_CONFIG: &str = r#"# agent-vm.ini — paths are relative to this fi
 [vm]
 cpus = 2
 memory_mib = 2048
-disk_size_gib = 8
+disk_size_gib = 16
 
 [ssh]
 user = root

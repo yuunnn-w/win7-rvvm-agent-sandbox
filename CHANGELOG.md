@@ -11,6 +11,7 @@
 - `provision-agent-dev.sh` 支持 `AGENT_APK_OFFLINE_CACHE=1`，把已装包与本地索引存进 `/opt/agent-apk-cache`，离线可 `apk fix`；`build-template.sh` 保留该本地仓库。
 - `agent` 账户补 `subuid`/`subgid` 区间，rootless 容器开箱可用；删除遗留的 `/workspace` 目录，`reset` 错误提示不再提 `/workspace`。
 - `image/build-template.sh` 接受已记录包清单的 rootfs，不再只认 `/etc/alpine-release`。
+- 默认工作盘／模板容量 8 GiB → 16 GiB（`agent-vm.ini`、内置默认值与 `build-template.sh` 同步）。预置内容实测约 4.5 GiB，8 GiB 只剩约 3.5 GiB 工作区；容量是 raw 稀疏文件，不预占实际磁盘。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。
 

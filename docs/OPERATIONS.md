@@ -2,7 +2,7 @@
 
 ## 1. 启动与停止
 
-首次直接运行 exe 只生成同目录 `agent-vm.ini`。填写 `[paths] image` 或 `disk` 后，无参数运行即可启动。硬件默认 2 vCPU、2048 MiB、8 GiB；命令行 `--cpus`、`--memory-mib`、`--disk-size-gib` 优先于配置。
+首次直接运行 exe 只生成同目录 `agent-vm.ini`。填写 `[paths] image` 或 `disk` 后，无参数运行即可启动。硬件默认 2 vCPU、2048 MiB、16 GiB；命令行 `--cpus`、`--memory-mib`、`--disk-size-gib` 优先于配置。
 
 已有 disk 优先于 image；只有 image 时自动在 exe 的 `disk/` 目录创建工作盘并回写路径。disk 不存在且没有有效 image 时拒绝启动。
 
