@@ -21,6 +21,40 @@ pub struct Error {
     pub message: String,
 }
 
+impl ErrorCode {
+    /// The exit code a process produces for this error, and the reverse. Kept next to
+    /// `exit_code` so a message about a child process cannot drift away from the table
+    /// in docs/OPERATIONS.md.
+    pub fn from_exit_code(value: i32) -> Option<ErrorCode> {
+        match value {
+            2 => Some(ErrorCode::Usage),
+            3 => Some(ErrorCode::Configuration),
+            4 => Some(ErrorCode::Io),
+            5 => Some(ErrorCode::Busy),
+            6 => Some(ErrorCode::Timeout),
+            7 => Some(ErrorCode::Backend),
+            8 => Some(ErrorCode::Integrity),
+            9 => Some(ErrorCode::Unsupported),
+            10 => Some(ErrorCode::Remote),
+            _ => None,
+        }
+    }
+
+    pub fn meaning(self) -> &'static str {
+        match self {
+            ErrorCode::Usage => "invalid command line",
+            ErrorCode::Configuration => "configuration or path",
+            ErrorCode::Io => "file or I/O failure",
+            ErrorCode::Busy => "another instance already holds this disk or the global lock",
+            ErrorCode::Timeout => "operation timed out",
+            ErrorCode::Backend => "emulator backend failure",
+            ErrorCode::Integrity => "image or backup integrity",
+            ErrorCode::Unsupported => "not supported on this platform",
+            ErrorCode::Remote => "guest control protocol",
+        }
+    }
+}
+
 impl Error {
     pub fn new(code: ErrorCode, message: impl Into<String>) -> Self {
         Self {

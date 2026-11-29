@@ -85,7 +85,7 @@ redis-server --daemonize yes
 ```sh
 x86_64-w64-mingw32-gcc -D_WIN32_WINNT=0x0601 -static \
     -Wl,--subsystem,console:6.1 a.c -o a.exe && win7-check a.exe   # Windows 7 x64
-x86_64-linux-musl-gcc a.c -o a.x86_64 && qemu-x86_64 ./a.x86_64    # x86_64 Linux（静态）
+x86_64-linux-gnu-gcc a.c -o a.x86_64 && qemu-x86_64 ./a.x86_64   # x86_64 Linux（默认 -static）
 GOOS=linux GOARCH=amd64 go build -o a.linux                          # Go 自带全部目标
 ```
 

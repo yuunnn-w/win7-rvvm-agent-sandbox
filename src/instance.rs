@@ -119,13 +119,19 @@ pub fn ports_path(path: &Path) -> PathBuf {
 pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> Result<u32> {
     let executable =
         std::env::current_exe().map_err(|error| Error::io("locate agent-vm executable", error))?;
+    // The child's diagnostics are the only way a refused start can be explained: an
+    // exit code alone reads like a backend failure even when the answer is "another
+    // VM already holds this disk".
+    let start_log = sibling_with_suffix(instance_file, ".start.log");
+    let log = std::fs::File::create(&start_log)
+        .map_err(|error| Error::io(format!("create startup log {}", start_log.display()), error))?;
     let mut command = Command::new(executable);
     command
         .arg("run")
         .args(run_arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(Stdio::from(log));
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -140,6 +146,7 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
     loop {
         if let Ok(instance) = read(instance_file) {
             if instance.pid == pid && crate::control::health(instance.control_port).is_ok() {
+                let _ = std::fs::remove_file(&start_log);
                 return Ok(pid);
             }
         }
@@ -147,9 +154,17 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
             .try_wait()
             .map_err(|error| Error::io("inspect background VM", error))?
         {
+            let code = status.code().unwrap_or(-1);
+            let detail = last_line(&start_log);
             return Err(Error::new(
                 ErrorCode::Backend,
-                format!("background VM exited during startup with {}", status),
+                format!(
+                    "background VM exited during startup: exit code {} ({}); last message: {}; details: {}",
+                    code,
+                    explain_exit(code),
+                    detail.unwrap_or_else(|| "none".to_owned()),
+                    start_log.display()
+                ),
             ));
         }
         if Instant::now() >= deadline {
@@ -159,11 +174,43 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
             let _ = child.wait();
             let _ = std::fs::remove_file(instance_file);
             let _ = std::fs::remove_file(ports_path(instance_file));
+            let _ = std::fs::remove_file(&start_log);
             return Err(Error::new(
                 ErrorCode::Timeout,
                 "background VM did not report a live control channel in time; it was stopped",
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// What an exit code from the child means, matching `docs/OPERATIONS.md`.
+fn explain_exit(code: i32) -> &'static str {
+    ErrorCode::from_exit_code(code)
+        .map(ErrorCode::meaning)
+        .unwrap_or("unexpected exit status")
+}
+
+fn last_line(path: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines()
+        .rev()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::explain_exit;
+
+    #[test]
+    fn exit_codes_are_named_the_way_the_manual_documents_them() {
+        assert!(explain_exit(5).contains("another instance"));
+        assert!(explain_exit(3).contains("configuration"));
+        assert_eq!(explain_exit(1), "unexpected exit status");
+        for code in [2, 3, 4, 5, 6, 7, 8, 9, 10] {
+            assert_ne!(explain_exit(code), "unexpected exit status");
+        }
     }
 }
