@@ -28,6 +28,15 @@
 
 启动或扩容报 `configured disk size ... is too small` 时，先运行 `inspect --disk FILE`，比较当前 raw 长度、`guest_fs_total_bytes`、`guest_fs_used_bytes` 和 `guest_minimum_120_percent_bytes`。提高配置 `disk_size_gib` 或显式传更大的 `--disk-size-gib`。程序不会自动缩小、截断或重格式化磁盘。若错误来自非默认分区，解析器会读取 MBR/GPT 实际偏移；不支持的非 ext4 文件系统只能按 raw 长度检查，必要时在来宾中确认容量。
 
+## 端口一直是 host-port-conflict-retrying
+
+发布要求宿主侧同名端口可用。`ports` 显示 `host-port-conflict-retrying` 说明来宾在服务正常、只是宿主端口被占：用 `ss -ltnp`（Linux）或 `netstat -ano`（Windows）看谁占着，腾出来后会自动接上，不需要重启 VM。
+
+两种常见情况：
+
+- **宿主端口 <1024 需要特权**：Linux/macOS 上绑定 22/80/443 这类端口需要 root 或 `CAP_NET_BIND_SERVICE`，否则日志里是 `cannot bind host 22: Permission denied`。用管理员权限运行，或把来宾服务改到高端口。
+- **WSL2 的 mirrored 网络模式**：WSL 与 Windows 共享端口空间，Windows 侧保留的端口在 WSL 里也会绑不上（表现为同一个 Permission denied）。改用默认的 NAT 模式，或在 Windows 上跑程序。
+
 ## 磁盘
 
-`inspect` 区分逻辑容量和实际分配。删除来宾文件后执行 `fstrim -v /`，宿主 `allocated_bytes` 应下降。异常关机后先检查 ext4 journal recovery，再用标准 SFTP 抢救文件；必要时停机恢复已校验备份。
+`inspect` 区分逻辑容量和实际分配。根文件系统挂载时带 `discard`（内核命令行 `rootflags=discard`），所以来宾里删除文件会把空洞立刻归还宿主，`allocated_bytes` 随即下降。批量清理后想做一次彻底回收，用来宾里的 `agent-fstrim`（一次性命令，没有定时任务）。异常关机后先检查 ext4 journal recovery，再用标准 SFTP 抢救文件；必要时停机恢复已校验备份。
