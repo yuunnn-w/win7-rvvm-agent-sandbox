@@ -25,7 +25,7 @@ TARGET_DIR=${CARGO_TARGET_DIR:-"$ROOT/target"}
 cp "$TARGET_DIR/x86_64-win7-windows-gnu/release/agent-vm.exe" dist/agent-vm.exe
 "$LLVM_MINGW/bin/llvm-objdump" -p dist/agent-vm.exe > dist/agent-vm.imports.txt
 sha256sum dist/agent-vm.exe > dist/agent-vm.sha256
-if grep -E 'WaitOnAddress|ProcessPrng|GetSystemTimePreciseAsFileTime' dist/agent-vm.imports.txt; then
+if grep -E 'WaitOnAddress|WakeByAddressSingle|WakeByAddressAll|ProcessPrng|GetSystemTimePreciseAsFileTime|GetTempPath2W|SetProcessDpiAwarenessContext|CreatePseudoConsole|SetThreadDescription|GetSystemPowerInformation|CreateWaitableTimerExW?' dist/agent-vm.imports.txt; then
     echo 'Win8+ API import detected' >&2; exit 1
 fi
 printf 'Built %s\n' "$ROOT/dist/agent-vm.exe"

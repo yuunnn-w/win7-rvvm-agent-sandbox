@@ -27,6 +27,8 @@
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。
 
+实测：解析 1273 包 / 4578 MiB，rootfs 实际占用 4.7 GiB、86,136 文件（离线缓存另占 1.7 GiB），16 GiB 模板文件按稀疏方式只占约 6.4 GiB。端到端数据见 `docs/VERIFICATION.md`。
+
 ### 0.3.0 增补（2026-11-30）：把"断网开发主机"真正补全
 
 - 内核从 6.18.62 升到 6.18.65（同一 LTS 线的最新点版本，SHA 与 `docs/SUPPLY_CHAIN.md` 同步）；`scripts/build-kernel.sh` 支持 `AGENT_LINUX_MIRROR`，下载一律按 SHA-256 校验，主机只是偏好。
@@ -37,8 +39,6 @@
 - 空间回收：根挂载现在带 `rootflags=discard`（内核命令行）＋ fstab `discard`，删除文件即把空洞归还宿主；`guest/agent-fstrim` 从"每周脚本"改成显式命令——之前的写法依赖未启用的 `crond`，永远不会执行。
 - 明确不做：32 位 Windows 目标（`MINGW_I686=1` 可自建）、嵌入式/裸机交叉链、chroot 内的构建系统重复安装。
 - 新增 `docs/CROSS-BUILD.md`（三条产出路线的用法与边界）与 `docs/adr/`（内核线、发行版、默认容量、端口冲突语义、交叉工具链分层）；`.gitattributes` 固定所有文本为 LF，避免 CRLF 脚本在 Linux 构建机上报 `Illegal option -\r`。
-
-实测：解析 1273 包 / 4578 MiB，rootfs 实际占用 4.7 GiB、86,136 文件（离线缓存另占 1.7 GiB），16 GiB 模板文件按稀疏方式只占约 6.4 GiB。端到端数据见 `docs/VERIFICATION.md`。
 
 ## 0.2.0 — 2026-11-29
 

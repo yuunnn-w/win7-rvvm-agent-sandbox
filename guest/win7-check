@@ -21,9 +21,9 @@ for exe in "$@"; do
     [ -f "$exe" ] || { echo 'missing file'; status=1; continue; }
     dump=$("$OBJDUMP" -p "$exe" 2>/dev/null) || { echo 'not a readable PE'; status=1; continue; }
     bad_dlls=$(printf '%s\n' "$dump" | grep -Eio 'dll name \[?(ucrtbase|msvcrt140|vcruntime[0-9]*|msvcr[0-9]+)\.dll' | sed 's/.*\[//')
-    bad_apis=$(printf '%s\n' "$dump" | grep -Eo 'WaitOnAddress|WaitOnAddress[^ ]*|WakeByAddressSingle|WakeByAddressAll|ProcessPrng|GetSystemTimePreciseAsFileTime|CreateWaitableTimerExW?|SetThreadDescription|GetSystemPowerInformation' | sort -u)
-    major=$(printf '%s\n' "$dump" | sed -n 's/^MinorSubsystemVersion *//p' >/dev/null; printf '%s\n' "$dump" | awk '/^MajorSubsystemVersion/{print $2}' | head -1)
-    minor=$(printf '%s\n' "$dump" | awk '/^MinorSubsystemVersion/{print $2}' | head -1)
+    bad_apis=$(printf '%s\n' "$dump" | grep -Eo 'WaitOnAddress|WaitOnAddressPair|WakeByAddressSingle|WakeByAddressAll|ProcessPrng|GetSystemTimePreciseAsFileTime|GetTempPath2W|SetProcessDpiAwarenessContext|CreatePseudoConsole|SetThreadDescription|GetSystemPowerInformation|CreateWaitableTimerExW?' | sort -u)
+    major=$(printf '%s\n' "$dump" | awk '/^MajorSubsystemVersion/{print $2; exit}')
+    minor=$(printf '%s\n' "$dump" | awk '/^MinorSubsystemVersion/{print $2; exit}')
     problems=
     [ -z "$bad_dlls" ] || problems="$problems runtime-dlls{$bad_dlls}"
     [ -z "$bad_apis" ] || problems="$problems win8-apis{$bad_apis}"
