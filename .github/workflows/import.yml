@@ -1,0 +1,28 @@
+# One-shot, authenticated bootstrap for a source bundle. It runs only when an
+# explicitly supplied bootstrap-manifest changes; normal development never uses it.
+name: bootstrap-import
+on:
+  push:
+    paths: [bootstrap-manifest]
+
+permissions:
+  contents: write
+
+jobs:
+  import:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify and import the exact reviewed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          . ./bootstrap-manifest
+          cat bootstrap-parts/part-* | base64 -d > "$RUNNER_TEMP/source.gz"
+          echo "$BUNDLE_SHA256  $RUNNER_TEMP/source.gz" | sha256sum -c -
+          gunzip "$RUNNER_TEMP/source.gz"
+          git bundle verify "$RUNNER_TEMP/source"
+          git fetch "$RUNNER_TEMP/source" main
+          test "$(git rev-parse FETCH_HEAD)" = "$EXPECTED_COMMIT"
+          git push --force origin "$EXPECTED_COMMIT":refs/heads/main

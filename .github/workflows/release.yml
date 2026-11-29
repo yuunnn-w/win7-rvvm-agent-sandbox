@@ -1,0 +1,93 @@
+name: release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [Cargo.toml]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    if: hashFiles('Cargo.toml') != ''
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        name: Determine version and avoid overwrites
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          test -n "$VERSION"
+          TAG="v$VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'exists=true' >> "$GITHUB_OUTPUT"; else echo 'exists=false' >> "$GITHUB_OUTPUT"; fi
+      - if: steps.check.outputs.exists == 'false'
+        name: Install build tools and Wine
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends curl ca-certificates cmake ninja-build make patch wine64
+      - if: steps.check.outputs.exists == 'false'
+        name: Install pinned Rust
+        run: rustup toolchain install nightly-2026-11-28 --profile minimal --component rust-src
+      - if: steps.check.outputs.exists == 'false'
+        name: Download and verify LLVM-MinGW
+        run: |
+          curl -fL https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/llvm-mingw-20261117-msvcrt-ubuntu-22.04-x86_64.tar.xz -o /tmp/llvm-mingw.tar.xz
+          echo '4966284839f53d1f11dfbb73f0c30f8a390e6114355b727d858043c1232b649c  /tmp/llvm-mingw.tar.xz' | sha256sum -c -
+          mkdir -p /opt/llvm-mingw && sudo tar -xJf /tmp/llvm-mingw.tar.xz --strip-components=1 -C /opt/llvm-mingw
+      - if: steps.check.outputs.exists == 'false'
+        name: Download and verify firmware
+        run: |
+          curl -fL https://github.com/LekKit/archriscv-scriptlet/releases/download/2026.01/fw_payload.bin -o /tmp/fw_payload.bin
+          echo '8699fda87c2f7dd56f8e1261219b4889c5ee699906a76f5c82414685c6471d02  /tmp/fw_payload.bin' | sha256sum -c -
+      - if: steps.check.outputs.exists == 'false'
+        name: Build complete Win7 artifact
+        env:
+          LLVM_MINGW: /opt/llvm-mingw
+        run: |
+          sh scripts/build-rvvm.sh windows
+          sh scripts/build-libssh2-win.sh
+          sh scripts/build-win7.sh /tmp/fw_payload.bin
+      - if: steps.check.outputs.exists == 'false'
+        name: Wine Windows 7 smoke gate
+        run: |
+          export WINEPREFIX="$RUNNER_TEMP/wine-win7" WINEARCH=win64 WINEDEBUG=-all DISPLAY=
+          winecfg -v win7
+          wine dist/agent-vm.exe --version
+          test "$(stat -c %s dist/agent-vm.exe)" -le 8388608
+          ! grep -Ei 'ucrt|vcruntime|libgcc_s|libstdc\+\+|WaitOnAddress|ProcessPrng|GetSystemTimePreciseAsFileTime' dist/agent-vm.imports.txt
+      - if: steps.check.outputs.exists == 'false'
+        name: Package source and verification evidence
+        run: |
+          VERSION=${{ steps.check.outputs.version }}
+          mkdir -p release
+          cp dist/agent-vm.exe dist/agent-vm.imports.txt release/
+          cp docs/VERIFICATION.md release/VERIFICATION.md
+          git archive --format=tar.gz --prefix="win7-rvvm-agent-sandbox-${VERSION}/" -o "release/win7-rvvm-agent-sandbox-${VERSION}-source.tar.gz" HEAD
+          cat > release/RELEASE_NOTES.md <<'EOF'
+          # v0.1.0 — Engineering validation release
+
+          This is the initial engineering validation release, not a claim of stable real-Win7 support.
+
+          Included: complete Win7 x64 PE, source archive, PE import report, SHA-256 checks and the actual verification report.
+          Verified: Linux core, real RVVM/Alpine Linux boot, isolated SSH, sparse growth and TRIM, offline C/C++/Rust/Go/Python builds, and Wine Windows 7 execution.
+          Required before stable release: real offline Win7 SP1, real NTFS TRIM, long-running and crash-recovery gates listed in VERIFICATION.md.
+          License: GPL-3.0-only for project code; third-party notices and build inputs are included in the source archive.
+          EOF
+          (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
+      - if: steps.check.outputs.exists == 'false'
+        name: Publish tag and prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.check.outputs.tag }}" \
+            --target "$GITHUB_SHA" --title "${{ steps.check.outputs.tag }} — Engineering validation" \
+            --notes-file release/RELEASE_NOTES.md --prerelease release/*
