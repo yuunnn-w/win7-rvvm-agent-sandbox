@@ -70,11 +70,11 @@ cargo +nightly-2026-11-28 build --release \
 
 ## 5. chroot 的边界
 
-`x86_64-w64-mingw32-*` 包装命令会把宿主目录以同一路径 bind 进 chroot
-（`/tmp`、`/var/tmp`、`/root`、`/home` 由 `/etc/fstab` 预置，当前工作目录由
-`agent-chroot-prepare` 补）。mount 需要 root：默认的 root SSH 会话直接可用；
-非 root 用户请用项目目录下的默认位置，或先由 root 执行一次 `agent-chroot-prepare`。
-要 apt/deb 生态就 `agent-cross` 进 chroot，里面的路径同样可见。
+chroot 里的驱动是指向 chroot 内部绝对路径的符号链接，从来宾侧看是悬空的，所以包装命令
+把判断和 `cd` 都做在 chroot 里面：`agent-chroot-prepare` 把宿主目录以**同一路径** bind 进去
+（`/tmp`、`/home`、`/root` 由 `/etc/fstab` 预置，当前工作目录按需补），然后按路径重新进入
+`$PWD`。这两步缺一不可——否则任何相对路径的参数都会在 chroot 里变成 "找不到文件"。bind 需要 root：默认的 root SSH 会话直接可用；非 root 用户请先由 root
+执行一次 `agent-chroot-prepare`。要 apt/deb 生态就 `agent-cross` 进 chroot，同样站在原目录。
 
 ## 6. 明确没有的东西
 

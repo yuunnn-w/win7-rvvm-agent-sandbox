@@ -20,10 +20,12 @@
 
 1. **Windows 目标**：`image/build-mingw-chroot.sh` 生成 Debian trixie riscv64 chroot
    （`/opt/debian-mingw`），只装交叉编译器与 mingw 运行时；默认仅 x86-64。
-   来宾通过 `guest/chroot-tool` 的包装命令访问它（按 `$0` 选程序），
-   `guest/agent-chroot-prepare` 把宿主目录以同一路径 bind 进 chroot，
-   所以 `x86_64-w64-mingw32-gcc /home/agent/app/hello.c` 这样的用法是普通的。
-   `agent-cross` 打开 chroot 本身（需要 apt/deb 生态时用）。
+   来宾通过 `guest/chroot-tool` 的包装命令访问它（按 `$0` 选程序）。
+   `guest/agent-chroot-prepare` 把宿主目录以**同一路径** bind 进 chroot，包装命令再在
+   chroot 内按路径 `cd "$PWD"` —— 少了这一步，chroot 之后原工作目录在新根里没有名字，
+   所有相对路径的参数都会失败（实测：`cc1: fatal error: h.c: No such file or directory`）。
+   chroot 内的驱动还是指向 `/etc/alternatives/...` 的绝对符号链接，所以"程序是否存在"
+   也只能在 chroot 里判断。`agent-cross` 用同样的方式打开 chroot 本身。
 2. **x86_64 Linux 目标**：`image/build-x86-linux-sysroot.sh` 解出
    `/opt/sysroot-x86_64-linux-gnu`（Debian trixie 的 `libc6-dev-amd64-cross`、
    `libgcc/libstdc++-14-dev-amd64-cross`、`linux-libc-dev-amd64-cross`、

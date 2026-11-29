@@ -38,6 +38,7 @@
 - 新增 x86_64 Linux 交叉编译：`image/build-x86-linux-sysroot.sh` 解出 Debian 的 `*-amd64-cross` glibc sysroot（C/C++，包装命令默认 `-fuse-ld=lld -static`）与 Alpine x86_64 的 musl sysroot（只作为 Rust musl 目标的链接驱动），安装 `x86_64-linux-{gnu,musl}-gcc/g++` 包装命令与两份 CMake 工具链文件。选这条路线的原因：Alpine 3.24 与 Debian trixie 的 riscv64 归档都不提供 x86-64 的交叉 gcc；实测产物直接在任何 x86_64 Linux 上运行。
 - 新增 `image/preseed-rustup.py`：构建期预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写 `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令，使非登录的 `ssh host cargo ...` 也能用。预置内容记录在 `/etc/agent-rust-toolchains.txt`。
 - 空间回收：根挂载现在带 `rootflags=discard`（内核命令行）＋ fstab `discard`，删除文件即把空洞归还宿主；`guest/agent-fstrim` 从"每周脚本"改成显式命令——之前的写法依赖未启用的 `crond`，永远不会执行。
+- chroot 包装命令漏了一步：`chroot(1)` 换根之后，进程原来的工作目录在新根里往往没有名字，于是任何**相对路径**参数都变成 "No such file or directory"（来宾里 `cc1: fatal error: h.c`）。现在包装命令会按路径重新进入 `$PWD`（bind 挂载让两边路径一致），`agent-cross` 同样处理。这也是来宾里 MinGW 与 Rust→Windows 一开始全失败的真实原因。
 - 明确不做：32 位 Windows 目标（`MINGW_I686=1` 可自建）、嵌入式/裸机交叉链、chroot 内的构建系统重复安装。
 - 新增 `docs/CROSS-BUILD.md`（三条产出路线的用法与边界）与 `docs/adr/`（内核线、发行版、默认容量、端口冲突语义、交叉工具链分层）；`.gitattributes` 固定所有文本为 LF，避免 CRLF 脚本在 Linux 构建机上报 `Illegal option -\r`。
 
