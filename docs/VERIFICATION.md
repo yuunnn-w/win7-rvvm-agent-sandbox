@@ -26,12 +26,10 @@
 
 未通过 / 待排查：
 
-- **优雅关机仍未通过**（已修一处，根因未定位）：
-  - 已确认并修复：`agent-control` 执行的是 `sh -c "sync; poweroff"`，busybox 的 `poweroff` 在 `/sbin`（不在该服务的 PATH 中），`check=False` 又把失败吞掉，所以来宾毫无动静。现在改为 `/sbin/poweroff` 并在失败时写串口。
-  - 修复后复测仍不通过：`stop` 等待 276 秒（新预算 300 秒）后超时，VM 进程存活，`health` 仍返回 JSON，串口里既没有关机日志也没有新加的失败诊断——即来宾没有执行到失败分支。剩余怀疑点是控制通道的连接模型（`tunnel()` 会独占该连接的处理循环）与 RVVM 对 Linux 触发 poweroff 的观察；`reboot` 同理未验收。
-  - 对照证据：从 U-Boot 命令行执行 `poweroff` 时，`agent-vm` 能正常观察到退出（`agent-vm: stopped; ...`）。所以宿主侧的退出监听本身是通的，问题在来宾内部的下发路径。
-- **端口冲突路径已验证有效**：宿主 22 被占用时，串口出现 `agent-control: host tcp 0.0.0.0:22 port conflict; stopped guest pid(s) 700`，只停掉来宾 sshd，VM 与控制通道继续工作 ✓（AGENTS.md 原则 6）。
-- 观察到的隧道不稳定：长时间运行后对已发布 22 端口的连接会立刻被关闭（有时能完成与来宾 OpenSSH 10.3 的密钥交换，有时连接建立即断开）。需要独立复现，可能与上面的连接模型相关。
+- **优雅关机已打通**（`ba2e092` + `1960c0c` + `329b458`）：`agent-vm stop` 在 138 秒内返回 `stopped=true`，串口依次出现 `The system is going down NOW!` → `Requesting system poweroff` → `reboot: Power down`，VM 进程退出、实例记录清理干净。之前的"完全不动"由两件事叠加：来宾代理调用了 PATH 之外的 `poweroff` 且失败被吞；以及宿主端口冲突把来宾 sshd/服务停掉导致后续判断全部失真。实测关机需要 ~3 分钟（12 核宿主），等待预算提高到 600 秒并在文档里写清。
+- **已发布端口的连接立刻断开**的根因是 Windows 特有的 socket 语义：监听套接字设为非阻塞后 `accept()` 返回的连接也继承非阻塞，`io::copy` 立刻以 WouldBlock 结束（Linux 不继承，所以同一代码在 WSL 正常）。修复是把这些连接改回阻塞模式（`329b458`）。修复后：带内置公钥的 root SSH 登录成功、来宾内 `gcc` 编译运行 `c-ok`、`go run` 输出 `go-ok`、来宾 `python3 -m http.server 8831` 被自动发布且宿主 `curl` 得到 200、`ports` 同时列出 22 与 8831。
+- **端口冲突不再破坏来宾**：`1960c0c` 起，宿主端口占用只记录为 `host-port-conflict-retrying` 并每两秒重试绑定，不再停止来宾服务（旧行为会让 22 永久不可发布，也就失去了进入虚拟机的唯一入口）。Linux 集成测试改为断言"冲突期间来宾服务存活、宿主端口空出后自动发布"。
+- 一次 `start` 遇到过 U-Boot 停在 `Hit any key to stop autoboot` 而不继续引导（串口日志只有 78 行，来宾未启动，`stop` 因此报无控制通道）。未能稳定复现，怀疑与后台进程的 stdin 指向 NUL 时固件控制台读到幻影按键有关；处理方向是给非交互启动禁用串口输入或延长引导延迟。同时 `329b458`/`ecbffc0` 保证未通过验证的 `start` 不再留下无人管理的僵尸 VM。
 - `--console stdio` 的 stdin 先被 U-Boot 消耗：管道输入会打断 autoboot 并被当作 U-Boot 命令解析，已在 `docs/OPERATIONS.md` 说明。
 - 在 Git Bash + 含中文的工作目录里，不带 `--instance` 的 `ports`/`health` 拼出了畸形路径（`\?\D:/\/Code/...`）并失败；带 `--instance` 正常。需要在原生 cmd.exe 下复现确认是否为产品缺陷。
 - 自动化脚本把 `start` 的输出做命令替换捕获时会一直不返回（后台 VM 进程持有继承来的管道句柄）；脚本改为不捕获后正常。
@@ -61,7 +59,8 @@
 
 ## 尚未验证
 
-- 新模板的优雅关机（stop/poweroff）与重启；启动、网络、发布、扩容链路已在 0.3.0 一节记录为通过。
+- `reboot` 的原生复位路径未验证；优雅关机已通过但需要几分钟。
+- 真实 Win7 SP1 上的关机耗时、U-Boot  autoboot 偶发被中断的问题，以及多并发隧道下的稳定性。
 - Wine 与真实 Win7 SP1 的双击控制台、reboot、poweroff、后台存活和任务管理器强杀恢复。
 - 真实 NTFS 稀疏与 TRIM。
 - UDP 客户端误识别、复杂服务重启、长期运行和多实例压力测试。

@@ -353,8 +353,9 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
     let path = instance_option(cursor)?;
     let target = instance::read(&path)?;
     control::poweroff(target.control_port)?;
-    // The guest is emulated: a full OpenRC shutdown plus writeback can take minutes.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+    // Measured on a 12-core host: stopping the preloaded guest takes ~3 minutes of wall
+    // time before the kernel reports Power down, and a real Win7 box is slower still.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
     while path.exists() {
         if std::time::Instant::now() >= deadline {
             return Err(Error::new(
