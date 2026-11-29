@@ -17,7 +17,9 @@ jobs:
       - name: Core quality gate
         run: sh scripts/check-core.sh
       - name: Shell syntax
-        run: find scripts image -name '*.sh' -type f -exec sh -n {} +
+        run: |
+          find scripts image -name '*.sh' -type f -exec sh -n {} +
+          sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim
 
   win7-pe:
     runs-on: ubuntu-24.04
@@ -41,7 +43,6 @@ jobs:
           LLVM_MINGW: /opt/llvm-mingw
         run: |
           sh scripts/build-rvvm.sh windows
-          sh scripts/build-libssh2-win.sh
           sh scripts/build-win7.sh /tmp/fw_payload.bin
       - name: Static PE gate
         run: |

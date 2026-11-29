@@ -1,0 +1,30 @@
+# Alpine package names installed from AGENT_APK_REPOSITORY.
+# The provisioner records the resolved full version manifest in the image.
+alpine-base
+openrc
+openssh
+openssh-sftp-server
+python3
+build-base
+clang
+cmake
+ninja
+git
+pkgconf
+rust
+cargo
+rustfmt
+clippy
+go
+gdb
+strace
+bash
+coreutils
+util-linux
+gptfdisk
+cloud-utils-growpart
+e2fsprogs
+curl
+wget
+ca-certificates
+ccache

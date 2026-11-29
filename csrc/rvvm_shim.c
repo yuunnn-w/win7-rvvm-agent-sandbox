@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <rvvm/rvvm.h>
 #include <rvvm/rvvm_board.h>
@@ -96,14 +97,14 @@ static void agent_file_remove(chardev_t *dev)
 
 bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit)
 {
-    if (!vm || !path || limit < 4096) return false;
+    if (!vm || !path) return false;
     agent_file_chardev_t *serial = safe_new_obj(agent_file_chardev_t);
     serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
     if (!serial->file) {
         free(serial);
         return false;
     }
-    serial->limit = limit;
+    serial->limit = limit ? limit : UINT64_MAX;
     spin_init(&serial->lock);
     serial->base.poll = agent_file_poll;
     serial->base.write = agent_file_write;
@@ -127,17 +128,15 @@ bool agent_disk_init(rvvm_machine_t *vm, const char *path)
     return true;
 }
 
-bool agent_net_init(rvvm_machine_t *vm, uint32_t mode, const char *forward)
+bool agent_net_init(rvvm_machine_t *vm, uint16_t control_port)
 {
-    if (!vm || mode > TAP_EGRESS_ISOLATED) return false;
+    char forward[96];
+    if (!vm || !control_port) return false;
+    /* The management channel is local-only and independent of guest SSH. */
+    snprintf(forward, sizeof(forward), "tcp/127.0.0.1:%u=18773", control_port);
     tap_dev_t *tap = tap_open();
     if (!tap) return false;
-    /* Policy and forwarding must succeed before the NIC starts the TAP thread. */
-    if (!tap_set_egress(tap, mode)) {
-        tap_close(tap);
-        return false;
-    }
-    if (forward && !tap_portfwd(tap, forward)) {
+    if (!tap_portfwd(tap, forward)) {
         tap_close(tap);
         return false;
     }

@@ -1,6 +1,6 @@
 [package]
 name = "agent-vm"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Offline riscv64 Linux agent development sandbox for Windows 7 SP1 x64"
@@ -19,7 +19,6 @@ path = "src/main.rs"
 [features]
 default = []
 rvvm = []
-ssh = []
 
 [dependencies]
 

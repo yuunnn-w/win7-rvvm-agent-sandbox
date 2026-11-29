@@ -1,9 +1,6 @@
 name: release
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths: [Cargo.toml]
 
 permissions:
   contents: write
@@ -53,7 +50,6 @@ jobs:
           LLVM_MINGW: /opt/llvm-mingw
         run: |
           sh scripts/build-rvvm.sh windows
-          sh scripts/build-libssh2-win.sh
           sh scripts/build-win7.sh /tmp/fw_payload.bin
       - if: steps.check.outputs.exists == 'false'
         name: Wine Windows 7 smoke gate
@@ -72,14 +68,14 @@ jobs:
           cp docs/VERIFICATION.md release/VERIFICATION.md
           git archive --format=tar.gz --prefix="win7-rvvm-agent-sandbox-${VERSION}/" -o "release/win7-rvvm-agent-sandbox-${VERSION}-source.tar.gz" HEAD
           cat > release/RELEASE_NOTES.md <<'EOF'
-          # v0.1.0 — Engineering validation release
+          # Development release
 
-          This is the initial engineering validation release, not a claim of stable real-Win7 support.
+          A simple user-mode-NAT VM with native OpenSSH/SFTP and transparent TCP/UDP service publishing.
+          No management SSH client, agent task protocol, archive file protocol or guest directory policy.
 
-          Included: complete Win7 x64 PE, source archive, PE import report, SHA-256 checks and the actual verification report.
-          Verified: Linux core, real RVVM/Alpine Linux boot, isolated SSH, sparse growth and TRIM, offline C/C++/Rust/Go/Python builds, and Wine Windows 7 execution.
-          Required before stable release: real offline Win7 SP1, real NTFS TRIM, long-running and crash-recovery gates listed in VERIFICATION.md.
-          License: GPL-3.0-only for project code; third-party notices and build inputs are included in the source archive.
+          Included: Win7 x64 PE, source archive, PE import report, SHA-256 checks and actual verification evidence.
+          This is not a claim of stable real-Win7 support. See VERIFICATION.md for the exact gates executed.
+          License: GPL-3.0-only for project code; third-party notices and build inputs are included.
           EOF
           (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
       - if: steps.check.outputs.exists == 'false'

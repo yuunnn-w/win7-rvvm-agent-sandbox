@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+description="Private agent control and transparent service discovery"
+command="/usr/local/bin/agent-control"
+command_background="yes"
+pidfile="/run/agent-control.pid"
+output_log="/dev/console"
+error_log="/dev/console"
+
+depend() {
+    after networking
+    before sshd
+    provide agent-control
+}

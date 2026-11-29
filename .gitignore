@@ -5,6 +5,11 @@
 *.img.tmp*
 *.lock
 !Cargo.lock
+!image/*.lock
+*.instance.json
+*.ports.json
+/agent-vm.ini
+/disk/
 *.pre-restore
 *.rollback-*
 *.ssh-host-key

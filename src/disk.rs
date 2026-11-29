@@ -40,11 +40,11 @@ pub fn ensure_work_disk(template: &Path, disk: &Path) -> Result<bool> {
         }
         return Ok(false);
     }
-    clone_image(template, disk)?;
+    clone_image_sized(template, disk, None)?;
     Ok(true)
 }
 
-pub fn clone_image(template: &Path, disk: &Path) -> Result<()> {
+pub fn clone_image_sized(template: &Path, disk: &Path, size_gib: Option<u64>) -> Result<()> {
     trace_disk("clone:start");
     if template == disk || same_existing_file(template, disk) {
         return Err(Error::new(
@@ -73,7 +73,59 @@ pub fn clone_image(template: &Path, disk: &Path) -> Result<()> {
             "work disk appeared while acquiring its lock",
         ));
     }
-    copy_new_sparse(template, disk)
+    copy_new_sparse(template, disk)?;
+    if let Some(size_gib) = size_gib {
+        let prepared = grow_image_unlocked(disk, size_gib)
+            .and_then(|_| crate::capacity::validate_capacity(disk, size_gib));
+        if let Err(error) = prepared {
+            let _ = fs::remove_file(disk);
+            let _ = fs::remove_file(crate::platform::lock_path(disk));
+            return Err(error.context("new work disk was rejected; removed incomplete disk"));
+        }
+    }
+    Ok(())
+}
+
+pub fn grow_image(disk: &Path, new_size_gib: u64) -> Result<bool> {
+    let _lock = DiskLock::acquire(disk)?;
+    crate::capacity::validate_capacity(disk, new_size_gib)?;
+    grow_image_unlocked(disk, new_size_gib)
+}
+
+fn grow_image_unlocked(disk: &Path, new_size_gib: u64) -> Result<bool> {
+    let new_size = new_size_gib
+        .checked_mul(1024 * 1024 * 1024)
+        .ok_or_else(|| Error::new(ErrorCode::Configuration, "disk size overflows host offsets"))?;
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(disk)
+        .map_err(|error| Error::io("open disk for expansion", error))?;
+    let old_size = file
+        .metadata()
+        .map_err(|error| Error::io("read disk size", error))?
+        .len();
+    if new_size < old_size {
+        return Err(Error::new(
+            ErrorCode::Configuration,
+            format!(
+                "refusing to shrink disk from {} to {} bytes; use a larger --disk-size-gib",
+                old_size, new_size
+            ),
+        ));
+    }
+    if new_size == old_size {
+        return Ok(false);
+    }
+    file.set_len(new_size)
+        .and_then(|_| file.sync_all())
+        .map_err(|error| Error::io("expand virtual disk", error))?;
+    eprintln!(
+        "agent-vm: expanded raw disk from {} to {} GiB; native guest growpart/resize2fs runs at boot",
+        old_size / (1024 * 1024 * 1024),
+        new_size_gib
+    );
+    Ok(true)
 }
 
 pub fn inspect_disk(disk: &Path, with_hash: bool) -> Result<DiskInfo> {
@@ -640,9 +692,9 @@ mod tests {
             file.write_all(&[7u8; 1024 * 1024 + 17]).unwrap();
             file.set_len(3 * 1024 * 1024 + 17).unwrap();
         }
-        assert!(clone_image(&template, &disk).is_ok());
+        assert!(clone_image_sized(&template, &disk, None).is_ok());
         assert_eq!(fs::metadata(&disk).unwrap().len(), 3 * 1024 * 1024 + 17);
-        assert!(clone_image(&template, &disk).is_err());
+        assert!(clone_image_sized(&template, &disk, None).is_err());
         OpenOptions::new()
             .append(true)
             .open(&disk)
@@ -678,7 +730,7 @@ mod tests {
         file.write_all(b"agent-sparse-marker").unwrap();
         file.set_len(8 * 1024 * 1024 * 1024).unwrap();
         drop(file);
-        clone_image(&source, &destination).unwrap();
+        clone_image_sized(&source, &destination, None).unwrap();
         assert_eq!(
             fs::metadata(&destination).unwrap().len(),
             8 * 1024 * 1024 * 1024
@@ -693,6 +745,40 @@ mod tests {
     }
 
     #[test]
+    fn sparse_growth_is_allowed_and_shrink_is_refused() {
+        let temp = Temp::new();
+        let source = temp.0.join("source.img");
+        let destination = temp.0.join("grown.img");
+        let mut file = File::create(&source).unwrap();
+        file.write_all(b"grow-marker").unwrap();
+        file.set_len(1024 * 1024).unwrap();
+        drop(file);
+        clone_image_sized(&source, &destination, Some(1)).unwrap();
+        assert_eq!(
+            fs::metadata(&destination).unwrap().len(),
+            1024 * 1024 * 1024
+        );
+        assert!(!grow_image(&destination, 1).unwrap());
+        assert!(grow_image(&destination, 0).is_err());
+        assert_eq!(
+            fs::metadata(&destination).unwrap().len(),
+            1024 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn rejected_new_disk_is_removed() {
+        let temp = Temp::new();
+        let source = temp.0.join("large-template.img");
+        let destination = temp.0.join("too-small.img");
+        let file = File::create(&source).unwrap();
+        file.set_len(2 * 1024 * 1024 * 1024).unwrap();
+        drop(file);
+        assert!(clone_image_sized(&source, &destination, Some(1)).is_err());
+        assert!(!destination.exists());
+    }
+
+    #[test]
     fn sparse_zero_blocks_round_trip_exactly() {
         let temp = Temp::new();
         let source = temp.0.join("source.img");
@@ -700,7 +786,7 @@ mod tests {
         let mut data = vec![0u8; 3 * COPY_BUFFER + 31];
         data[COPY_BUFFER + 99] = 42;
         fs::write(&source, data).unwrap();
-        clone_image(&source, &destination).unwrap();
+        clone_image_sized(&source, &destination, None).unwrap();
         assert_eq!(
             hash::file(&source).unwrap(),
             hash::file(&destination).unwrap()

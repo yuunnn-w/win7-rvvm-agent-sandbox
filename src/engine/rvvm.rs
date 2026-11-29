@@ -3,7 +3,10 @@ use crate::config::{ConsoleMode, NetworkMode, RunConfig};
 use crate::disk;
 use crate::engine::RunReport;
 use crate::error::{Error, ErrorCode, Result};
+use crate::instance::InstanceGuard;
 use crate::platform::{self, DiskLock};
+use crate::publisher::Publisher;
+use crate::settings::Settings;
 use std::ffi::{CStr, CString};
 use std::marker::PhantomData;
 use std::os::raw::{c_char, c_int, c_void};
@@ -11,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 static ENGINE_ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -41,7 +45,7 @@ unsafe extern "C" {
     fn agent_serial_stdio_init(machine: *mut c_void) -> bool;
     fn agent_serial_file_init(machine: *mut c_void, path: *const c_char, limit: u64) -> bool;
     fn agent_disk_init(machine: *mut c_void, path: *const c_char) -> bool;
-    fn agent_net_init(machine: *mut c_void, mode: u32, forward: *const c_char) -> bool;
+    fn agent_net_init(machine: *mut c_void, control_port: u16) -> bool;
     fn agent_shim_had_io_error() -> bool;
     fn agent_shim_reset_io_error();
     fn agent_rvvm_pinned_commit() -> *const c_char;
@@ -72,7 +76,7 @@ struct Machine {
 }
 
 impl Machine {
-    fn new(config: &RunConfig, disk: &Path) -> Result<Self> {
+    fn new(config: &RunConfig, disk: &Path, control_port: u16) -> Result<Self> {
         // SAFETY: ABI check has no preconditions.
         if !unsafe { rvvm_check_abi(RVVM_ABI_VERSION) } {
             return Err(Error::new(
@@ -82,21 +86,21 @@ impl Machine {
         }
         let isa = CString::new("rv64").unwrap();
         let memory = config
-            .profile
-            .memory_mib()
+            .hardware
+            .memory_mib
             .checked_mul(1024 * 1024)
             .ok_or_else(|| Error::new(ErrorCode::Configuration, "memory size overflow"))?
             as usize;
         // SAFETY: isa is a valid C string and memory/hart counts are validated profile values.
         let pointer = NonNull::new(unsafe {
-            rvvm_create_machine(memory, config.profile.vcpus() as usize, isa.as_ptr())
+            rvvm_create_machine(memory, config.hardware.cpus as usize, isa.as_ptr())
         })
         .ok_or_else(|| Error::new(ErrorCode::Backend, "rvvm_create_machine failed"))?;
         let mut machine = Self {
             pointer,
             _not_send_or_sync: PhantomData,
         };
-        machine.initialize(config, disk)?;
+        machine.initialize(config, disk, control_port)?;
         Ok(machine)
     }
 
@@ -104,7 +108,7 @@ impl Machine {
         self.pointer.as_ptr()
     }
 
-    fn initialize(&mut self, config: &RunConfig, disk: &Path) -> Result<()> {
+    fn initialize(&mut self, config: &RunConfig, disk: &Path, control_port: u16) -> Result<()> {
         // SAFETY: machine is live; all strings remain alive for each synchronous call.
         unsafe {
             agent_shim_reset_io_error();
@@ -121,7 +125,11 @@ impl Machine {
                 }
             }
             ConsoleMode::File => {
-                if let Some(parent) = config.console_log.parent() {
+                if let Some(parent) = config
+                    .console_log
+                    .parent()
+                    .filter(|parent| !parent.as_os_str().is_empty())
+                {
                     std::fs::create_dir_all(parent)
                         .map_err(|e| Error::io("create console log directory", e))?;
                 }
@@ -140,20 +148,10 @@ impl Machine {
             return Err(backend("exclusive NVMe work disk initialization failed"));
         }
         if config.network != NetworkMode::Off {
-            let mode = match config.network {
-                NetworkMode::Nat => 0,
-                NetworkMode::Isolated => 1,
-                NetworkMode::Off => unreachable!(),
-            };
-            let endpoint = config
-                .ssh
-                .as_ref()
-                .ok_or_else(|| Error::new(ErrorCode::Configuration, "missing SSH endpoint"))?;
-            let forward = CString::new(endpoint.forward_spec()).unwrap();
-            // SAFETY: forward is a valid C string; policy is installed before the TAP thread starts.
-            if !unsafe { agent_net_init(self.pointer(), mode, forward.as_ptr()) } {
+            // SAFETY: the private control forward is bound before the NIC starts its TAP thread.
+            if !unsafe { agent_net_init(self.pointer(), control_port) } {
                 return Err(backend(
-                    "network initialization failed; refusing insecure fallback",
+                    "user-mode network or private control forward failed",
                 ));
             }
         }
@@ -163,7 +161,7 @@ impl Machine {
                 "embedded firmware is empty",
             ));
         }
-        if FIRMWARE.len() > config.profile.memory_mib() as usize * 1024 * 1024 {
+        if FIRMWARE.len() > config.hardware.memory_mib as usize * 1024 * 1024 {
             return Err(Error::new(
                 ErrorCode::Integrity,
                 "firmware exceeds guest RAM",
@@ -182,13 +180,7 @@ impl Machine {
         }
         // SAFETY: options are valid for this live machine and are set before start.
         if !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT, 1) }
-            || !unsafe {
-                rvvm_set_opt(
-                    self.pointer(),
-                    RVVM_OPT_JIT_CACHE,
-                    config.profile.jit_cache_mib() * 1024 * 1024,
-                )
-            }
+            || !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT_CACHE, 16 * 1024 * 1024) }
         {
             return Err(backend("failed to configure RVJIT"));
         }
@@ -226,33 +218,77 @@ pub fn run(config: &RunConfig) -> Result<RunReport> {
     config.validate()?;
     let _guard = EngineGuard::acquire()?;
     platform::preflight_host(&config.disk)?;
-    if platform::available_space(config.disk.parent().unwrap_or_else(|| Path::new(".")))?
-        < 64 * 1024 * 1024
-    {
-        return Err(Error::new(
-            ErrorCode::Io,
-            "less than 64 MiB host free space; refusing to start a writable VM",
-        ));
-    }
+    let global_lock = config
+        .settings_file
+        .as_deref()
+        .and_then(|path| path.parent())
+        .unwrap_or_else(|| Path::new("."))
+        .join("agent-vm.global.lock");
+    let _global_guard = DiskLock::acquire_at(
+        global_lock,
+        "another agent-vm instance is already running; double-click attaches a root console instead",
+    )?;
     CANCELLED.store(false, Ordering::Release);
     STOP_MONITOR.store(false, Ordering::Release);
 
-    let mut actual_disk = config.disk.clone();
-    let mut ephemeral = EphemeralDisk(None);
-    if config.ephemeral {
-        actual_disk = unique_ephemeral(&config.disk);
-        disk::clone_image(&config.template, &actual_disk)?;
-        ephemeral.0 = Some(actual_disk.clone());
-    }
-    let created = if config.ephemeral {
+    let actual_disk = if config.ephemeral {
+        unique_ephemeral(&config.disk)
+    } else {
+        config.disk.clone()
+    };
+    let _ephemeral = EphemeralDisk(if config.ephemeral {
+        Some(actual_disk.clone())
+    } else {
+        None
+    });
+    let created = if config.ephemeral || !actual_disk.exists() {
+        disk::clone_image_sized(
+            &config.image,
+            &actual_disk,
+            Some(config.hardware.disk_size_gib),
+        )?;
         true
     } else {
-        disk::ensure_work_disk(&config.template, &actual_disk)?
+        // Even without expansion, configuration can be smaller than the guest's used bytes.
+        crate::capacity::validate_capacity(&actual_disk, config.hardware.disk_size_gib)?;
+        disk::ensure_work_disk(&config.image, &actual_disk)?;
+        false
     };
+    if let Some(size) = config.expand_disk {
+        disk::grow_image(&actual_disk, size)?;
+    }
     let _disk_lock = DiskLock::acquire(&actual_disk)?;
-    let mut machine = Machine::new(config, &actual_disk)?;
+    // Revalidate under the final boot lock so a concurrent resize cannot bypass the check.
+    crate::capacity::validate_capacity(&actual_disk, config.hardware.disk_size_gib)?;
+    if !config.ephemeral {
+        if let Some(settings_file) = &config.settings_file {
+            let settings = Settings::load(settings_file, false)?;
+            if created || settings.disk.as_deref() != Some(config.disk.as_path()) {
+                settings.persist_disk(&config.disk)?;
+            }
+        }
+    }
+    let control_port = if config.network == NetworkMode::On {
+        reserve_control_port()?
+    } else {
+        0
+    };
+    let _instance = if control_port != 0 {
+        Some(InstanceGuard::create(
+            &config.instance_file,
+            &config.ports_file,
+            control_port,
+        )?)
+    } else {
+        None
+    };
+    let mut machine = Machine::new(config, &actual_disk, control_port)?;
     machine.start()?;
-    install_cancel_handler()?;
+    let publisher = if control_port != 0 {
+        Some(Publisher::start(control_port, config.ports_file.clone())?)
+    } else {
+        None
+    };
     let address = machine.pointer() as usize;
     let monitor = std::thread::Builder::new()
         .name("agent-vm-cancel".into())
@@ -274,16 +310,62 @@ pub fn run(config: &RunConfig) -> Result<RunReport> {
                 format!("cannot start cancellation monitor: {}", e),
             )
         })?;
-    // SAFETY: process contains one active machine guarded by EngineGuard.
-    unsafe {
-        rvvm_run_eventloop();
+    let eventloop = std::thread::Builder::new()
+        .name("agent-vm-service".into())
+        .spawn(move || {
+            // SAFETY: the machine outlives this service thread; it is freed only after join.
+            unsafe { rvvm_run_eventloop() }
+        })
+        .map_err(|error| Error::io("start background VM service", error))?;
+    install_cancel_handler()?;
+    if config.attach_console && control_port != 0 {
+        // Match WSL behavior: the persistent serial console remains visible during image setup.
+        if created && config.console == ConsoleMode::File {
+            eprintln!(
+                "agent-vm: image boot output is in {}; SSH console attaches when ready",
+                config.console_log.display()
+            );
+        }
+        let mut settings = config.console_settings.clone().ok_or_else(|| {
+            Error::new(
+                ErrorCode::Configuration,
+                "console requires its initial settings",
+            )
+        })?;
+        settings.disk = Some(config.disk.clone());
+        let serial_stop = Arc::new(AtomicBool::new(false));
+        let serial_thread = if created {
+            let path = config.console_log.clone();
+            let stop = Arc::clone(&serial_stop);
+            std::thread::Builder::new()
+                .name("agent-vm-serial-console".into())
+                .spawn(move || crate::console::mirror_serial(&path, &stop))
+                .ok()
+        } else {
+            None
+        };
+        if let Err(error) = crate::console::run(&settings) {
+            eprintln!(
+                "agent-vm: console closed: {}; VM remains running",
+                error.message
+            );
+        }
+        serial_stop.store(true, Ordering::Release);
+        if let Some(thread) = serial_thread {
+            let _ = thread.join();
+        }
+    } else {
+        eprintln!("agent-vm: service running; root console: ssh root@127.0.0.1");
     }
+    let _ = eventloop.join();
+    CANCELLED.store(true, Ordering::Release);
     STOP_MONITOR.store(true, Ordering::Release);
     monitor
         .join()
         .map_err(|_| Error::new(ErrorCode::Backend, "cancellation monitor panicked"))?;
     // SAFETY: event loop has stopped and monitor is joined.
     let powered = unsafe { rvvm_machine_powered(machine.pointer()) };
+    drop(publisher);
     drop(machine);
     // SAFETY: global diagnostic flag remains valid after machine cleanup.
     if unsafe { agent_shim_had_io_error() } {
@@ -303,6 +385,18 @@ pub fn run(config: &RunConfig) -> Result<RunReport> {
         ephemeral: config.ephemeral,
         interrupted: CANCELLED.load(Ordering::Acquire),
     })
+}
+
+fn reserve_control_port() -> Result<u16> {
+    use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
+    let reservation = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+        .map_err(|error| Error::io("reserve private control port", error))?;
+    let port = reservation
+        .local_addr()
+        .map_err(|error| Error::io("read private control port", error))?
+        .port();
+    drop(reservation);
+    Ok(port)
 }
 
 fn backend(message: &str) -> Error {

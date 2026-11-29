@@ -1,78 +1,32 @@
 # 验证报告
 
-日期：2026-11-28 至 2026-11-29。以下是本次工作环境的实际结果，不是跨机器性能承诺。
+日期：2026-11-29。以下只记录本次改造实际执行的结果。
 
-## 自动化与静态检查
+## 已通过
 
-| 项目 | 结果 |
-|---|---|
-| `cargo fmt --check` | 通过 |
-| core／all-features Clippy `-D warnings` | 通过 |
-| core 单元测试 | 16 项通过 |
-| RVVM＋SSH 全特性测试 | 17 项通过 |
-| SHA-256 标准向量、逐字节与分块 | 通过 |
-| 排他锁（同进程与跨描述符） | 通过 |
-| 模板克隆、备份、恢复、重置 | 通过 |
-| 8 GiB 稀疏盘克隆与分配量检查 | 通过 |
-| tar 校验和、PAX、Unicode 长路径 | 通过 |
-| 穿越、链接、ADS、保留名、截断攻击 | 通过 |
-| 真实 OpenSSH 任务、超时、取消、重查 | 通过 |
-| 主机密钥不匹配拒绝 | 通过 |
+- 钉版 `nightly-2026-11-28` 下 core／all-features Clippy `-D warnings` 和 25 项单元／集成测试。
+- exe 同目录配置首次生成（2 vCPU／2048 MiB／8 GiB）、空启动路径拒绝、image/disk 决策和命令行覆盖。
+- 新建工作盘按配置扩容、已有盘显式扩容、拒绝缩小，以及同进程锁路径回归。
+- 容量检查按真实 MBR/GPT 分区偏移和真实 mkfs.ext4 超级块核对；已用空间 120% 与失败清理有回归。
+- 全局单实例锁拒绝重复 VM，释放后可重新获取；UDP 客户端映射主动关闭和空闲回收。
+- 固定 LLVM-MinGW 下完整 Win7 PE 构建通过，约 5.3 MiB；只导入 Win7 系统 DLL，未命中禁止的 Win8+ API。
+- RVVM 源码审查确认 reboot 在同一机器 reset，poweroff 才停止事件循环；控制台和宿主强杀尚未做真实 Win7 端到端验收。
+- 原生 TCP/UDP 数据面：宿主发布器、私有控制通道、来宾代理、实际 echo 客户端往返。
+- 来宾 loopback 服务发现和隧道。
+- 宿主端口冲突：停止对应来宾测试服务，控制代理继续运行，冲突记录可供查询。
+- JSON 控制帧、Unicode 和二进制分块测试。
+- 磁盘锁、稀疏克隆、备份、恢复和重置核心测试。
+- Python 代理语法、Shell 脚本语法和 `git diff --check`。
+- 固定 RVVM 源码构建，完整 Linux `--all-features` 编译、测试和最终 `agent-vm` 可执行文件链接。
+- 最终 CLI `--version` 和 `--help` 实际运行。
 
-测试曾发现并修复：逐字节 SHA 状态错误、同进程 `fcntl` 锁语义错误、tar 目录尾斜杠过度拒绝、任务 stdout 混入内部 ID、取消时僵尸导致的固定等待、静态库时间戳未触发重链，以及 Windows 栈上 1 MiB 缓冲区溢出。
+修复：上游 RVVM 静态-only 对象清单遗漏 `elf_load`，导致最终 bin 出现 `bin_objcopy` 未定义；构建现在生成完整对象集合并检查归档。
 
-## 真实 Linux／RVVM
+## 尚未验证
 
-实际构建并使用以下链路启动：
+- 使用新模板完整启动 Alpine、原生 sshd/SFTP 和真实 RVVM 自动发布链路。
+- Wine 与真实 Win7 SP1 的双击控制台、reboot、poweroff、后台存活和任务管理器强杀恢复。
+- 真实 NTFS 稀疏与 TRIM。
+- UDP 客户端误识别、复杂服务重启、长期运行和多实例压力测试。
 
-```text
-OpenSBI 1.6 → U-Boot 2025.01 → NVMe 分区 extlinux → Linux 6.18.62 → Alpine 3.24.4
-```
-
-来宾报告 `riscv64`，NVMe／RTL8169／DHCP／OpenRC／OpenSSH 均实际运行。标准 OpenRC 启动与专用所有者 `poweroff` 通过。
-
-### 动态磁盘实测
-
-| 阶段 | 宿主实际分配 |
-|---|---:|
-| 基线 | 94,146,560 B |
-| 写入 64 MiB 随机文件 | 161,251,328 B |
-| 删除文件并在线 TRIM | 94,142,464 B |
-
-这验证了 ext4 `discard` → NVMe Deallocate → RVVM `rvtrim` → Linux hole punching。周期 `fstrim` 用于补充回收。
-
-### 隔离网络
-
-在 `isolated` 下，宿主 SSH 健康检查和任务成功；来宾对网关的 ICMP 与主动 TCP 连接均失败。端口转发使用内部 `inbound` 会话标记，来宾新 SYN、UDP 和 ICMP 不获得该豁免。
-
-### 离线真实编译
-
-在 Wine 中的 Windows PE 启动 RVVM，并通过 SSH 在隔离来宾完成：
-
-- C 与 C++ CMake/Ninja 构建，CTest 2/2，通过线程、异常和原子操作；
-- Rust 1.96.1 release 离线构建并运行；
-- Go 1.26.11 原生构建并运行；
-- Go `CGO_ENABLED=0 GOOS=windows GOARCH=amd64 GOAMD64=v1` 交叉生成 PE；
-- Python 3.14 原生扩展编译、加载并返回预期结果。
-
-Go Windows 首次交叉构建约 289 秒。首次 Go 原生构建在 300 秒预算下超时，使用缓存后以 1200 秒上限重试成功；这属于预算数据，不作为性能基准。
-
-## Windows PE 与 Wine
-
-- 目标：`x86_64-win7-windows-gnu`，钉版 nightly 自建 std；
-- PE 为 CUI，子系统版本 6.0；
-- 最终干净构建为 6,030,336 B（约 5.75 MiB），低于 8 MiB；SHA-256 为 `c3717f29c2deb705c4095b558554e3c261e853b41531018094a5cda20b66d218`；
-- 仅导入 Win7 系统 DLL，无第三方 MinGW／密码学 DLL；
-- Wine 8.0 独立 Windows 7 前缀下，版本、磁盘管理、完整 RVVM 启动和 SSH 任务通过；
-- Windows SSH 使用静态 libssh2＋mbedTLS、RSA 主机密钥、RSA-SHA2 和 PEM 私钥。
-
-## 明确未完成／限制
-
-1. **真实 Win7 SP1 x64 尚未执行**。当前没有合法 Win7 镜像或真实机器，因此不标记为真实 Win7 通过。
-2. Curve25519 不作为当前 Win7 默认通过项；已验收基线为 DH16/DH14。后续优化需独立回归。
-3. Windows 交叉生成的 Go PE 仅证明构建成功；新版 Go 的实际 Win7 运行兼容性未验证，需要合适工具链与独立 Win7 测试机。
-4. 当前固件是哈希匹配的推荐预构建原型。正式固件需从固定 OpenSBI／U-Boot 源码重建并归档对应源码。
-5. 50 次启动、24 小时编译、故障注入矩阵、真实 NTFS TRIM、QEMU 同镜像性能对照尚需目标环境执行。
-6. 本项目不是高安全恶意样本分析沙箱。
-
-任何正式 release 必须把上述第 1 项和目标环境相关项作为发布门禁，不能以本报告中的 Wine 结果替代。
+旧版 0.1.0 的 Linux/Wine 验收证据不能自动证明 0.2.0 新控制面和新网络架构。需要新模板和目标环境继续执行这些门禁。

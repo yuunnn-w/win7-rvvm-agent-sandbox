@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Minimal root control and transparent TCP/UDP service proxy."""
+import json
+import os
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+CONTROL_PORT = int(os.environ.get("AGENT_CONTROL_PORT", "18773"))
+MAX_HEADER = 64 * 1024
+MAX_DATAGRAM = 65535
+INFRASTRUCTURE_PORTS = {67, 68, CONTROL_PORT}
+ALLOWED_PORTS = {
+    int(value) for value in os.environ.get("AGENT_CONTROL_ALLOWED_PORTS", "").split(",") if value
+}
+ALLOWED_SERVICE_PIDS = {
+    int(value)
+    for value in os.environ.get("AGENT_CONTROL_ALLOWED_SERVICE_PIDS", "").split(",")
+    if value
+}
+WORKDIR = Path(os.environ.get("AGENT_CONTROL_WORKDIR", "/run/agent-vm"))
+# Test-only mapping simulates distinct guest/host network namespaces on one host.
+TEST_PORT_MAP = {
+    int(public): int(private)
+    for public, private in (
+        item.split(":")
+        for item in os.environ.get("AGENT_CONTROL_TEST_PORT_MAP", "").split(",")
+        if item
+    )
+}
+TEST_PORT_MAP_REVERSE = {private: public for public, private in TEST_PORT_MAP.items()}
+
+
+def read_exact(stream, size):
+    data = bytearray()
+    while len(data) < size:
+        chunk = stream.recv(size - len(data))
+        if not chunk:
+            raise EOFError("control peer disconnected")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def read_json(stream):
+    length = struct.unpack("!I", read_exact(stream, 4))[0]
+    if not 0 < length <= MAX_HEADER:
+        raise ValueError("invalid control header length")
+    return json.loads(read_exact(stream, length).decode("utf-8"))
+
+
+def send_json(stream, value):
+    data = json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    stream.sendall(struct.pack("!I", len(data)) + data)
+
+
+def send_ok(stream, **values):
+    send_json(stream, {"ok": True, **values})
+
+
+def send_chunk(stream, data):
+    if data:
+        stream.sendall(struct.pack("!I", len(data)) + data)
+
+
+def parse_ipv4(value):
+    raw = bytes.fromhex(value)
+    return socket.inet_ntoa(raw[::-1])
+
+
+def socket_owners(inode):
+    owners = []
+    for process in Path("/proc").iterdir():
+        if not process.name.isdigit() or int(process.name) == os.getpid():
+            continue
+        if ALLOWED_SERVICE_PIDS and int(process.name) not in ALLOWED_SERVICE_PIDS:
+            continue
+        try:
+            for descriptor in (process / "fd").iterdir():
+                try:
+                    if os.readlink(descriptor) == "socket:[{}]".format(inode):
+                        owners.append(int(process.name))
+                        break
+                except (FileNotFoundError, PermissionError, ProcessLookupError, OSError):
+                    continue
+        except (FileNotFoundError, PermissionError, ProcessLookupError, OSError):
+            continue
+    return sorted(set(owners))
+
+
+def scan_services():
+    services = []
+    for protocol, filename in (("tcp", "/proc/net/tcp"), ("udp", "/proc/net/udp")):
+        try:
+            lines = Path(filename).read_text().splitlines()[1:]
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            if len(fields) < 10:
+                continue
+            local_hex, port_hex = fields[1].split(":")
+            remote_hex, remote_port_hex = fields[2].split(":")
+            if protocol == "tcp" and fields[3] != "0A":
+                continue
+            if protocol == "udp" and (remote_hex != "00000000" or remote_port_hex != "0000"):
+                continue
+            private_port = int(port_hex, 16)
+            port = TEST_PORT_MAP_REVERSE.get(private_port, private_port)
+            if port in INFRASTRUCTURE_PORTS or (ALLOWED_PORTS and private_port not in ALLOWED_PORTS):
+                continue
+            address = parse_ipv4(local_hex)
+            try:
+                inode = int(fields[9])
+            except ValueError:
+                continue
+            services.append({"protocol": protocol, "address": address, "port": port, "inode": inode})
+    return sorted(services, key=lambda item: (item["protocol"], item["address"], item["port"]))
+
+
+def kill_service(service):
+    port = int(service.get("port", 0))
+    if port in INFRASTRUCTURE_PORTS:
+        raise ValueError("infrastructure sockets are not publishable services")
+    inode = int(service.get("inode", 0))
+    owners = socket_owners(inode)
+    if not owners:
+        raise ValueError("the guest service socket has already closed")
+    # Revalidate immediately before signalling: a vanished socket's inode may be reused.
+    def still_holds(pid):
+        try:
+            return any(
+                os.readlink(descriptor) == "socket:[{}]".format(inode)
+                for descriptor in (Path("/proc") / str(pid) / "fd").iterdir()
+            )
+        except OSError:
+            return False
+    owners = [pid for pid in owners if still_holds(pid)]
+    for pid in owners:
+        os.kill(pid, signal.SIGTERM)
+    def force_later():
+        time.sleep(5)
+        for pid in owners:
+            if still_holds(pid):
+                try:
+                    os.kill(pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+    threading.Thread(target=force_later, daemon=True).start()
+    message = "agent-control: host {} {}:{} port conflict; stopped guest pid(s) {}".format(
+        service.get("protocol", "tcp"), service.get("address", "0.0.0.0"), port,
+        ",".join(map(str, owners)),
+    )
+    print(message, file=sys.stderr, flush=True)
+    WORKDIR.mkdir(parents=True, exist_ok=True)
+    with (WORKDIR / "service-errors.log").open("a") as log:
+        log.write(message + "\n")
+    return owners
+
+
+def copy_tcp(source, destination):
+    try:
+        while True:
+            data = source.recv(262144)
+            if not data:
+                break
+            destination.sendall(data)
+    except OSError:
+        pass
+    try:
+        destination.shutdown(socket.SHUT_WR)
+    except OSError:
+        pass
+
+
+def tunnel_tcp(stream, target):
+    guest = socket.create_connection(target, timeout=10)
+    guest.settimeout(None)
+    stream.settimeout(None)
+    send_ok(stream)
+    thread = threading.Thread(target=copy_tcp, args=(stream, guest), daemon=True)
+    thread.start()
+    copy_tcp(guest, stream)
+    thread.join(timeout=5)
+    guest.close()
+
+
+def udp_guest_to_host(guest, stream, lock):
+    try:
+        while True:
+            data = guest.recv(MAX_DATAGRAM)
+            if not data:
+                continue
+            with lock:
+                send_chunk(stream, data)
+    except OSError:
+        pass
+
+
+def tunnel_udp(stream, target):
+    guest = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    guest.settimeout(10)
+    guest.connect(target)
+    guest.settimeout(None)
+    stream.settimeout(None)
+    send_ok(stream)
+    lock = threading.Lock()
+    thread = threading.Thread(target=udp_guest_to_host, args=(guest, stream, lock), daemon=True)
+    thread.start()
+    try:
+        while True:
+            length = struct.unpack("!I", read_exact(stream, 4))[0]
+            if length == 0:
+                break
+            if length > MAX_DATAGRAM:
+                raise ValueError("UDP datagram is too large")
+            guest.send(read_exact(stream, length))
+    except (EOFError, OSError):
+        pass
+    finally:
+        guest.close()
+        try:
+            stream.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        thread.join(timeout=1)
+
+
+def tunnel(stream, request):
+    protocol = request.get("protocol")
+    address = request.get("address")
+    port = request.get("port")
+    if protocol not in ("tcp", "udp") or not isinstance(address, str):
+        raise ValueError("invalid tunnel request")
+    if not isinstance(port, int) or not 1 <= port <= 65535 or port == CONTROL_PORT:
+        raise ValueError("invalid tunnel port")
+    target_address = "127.0.0.1" if address == "0.0.0.0" else address
+    socket.inet_aton(target_address)
+    target_port = TEST_PORT_MAP.get(port, port)
+    if protocol == "tcp":
+        tunnel_tcp(stream, (target_address, target_port))
+    else:
+        tunnel_udp(stream, (target_address, target_port))
+
+
+def health():
+    root = Path("/")
+    probe = root / (".agent-health-" + str(os.getpid()))
+    try:
+        with open(probe, "wb") as handle:
+            handle.write(b"ok")
+            handle.flush()
+            os.fsync(handle.fileno())
+        probe.unlink()
+    except PermissionError:
+        probe = Path("/tmp") / (".agent-health-" + str(os.getpid()))
+        probe.write_bytes(b"ok")
+        probe.unlink()
+    release = Path("/etc/agent-image-release")
+    return {
+        "architecture": os.uname().machine,
+        "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
+        "disk_free_bytes": shutil.disk_usage("/").free,
+        "image_release": release.read_text(encoding="utf-8")[:65536] if release.exists() else "unknown",
+        "sftp": "native OpenSSH subsystem; no agent directory restrictions",
+    }
+
+
+def handle(stream):
+    request = read_json(stream)
+    operation = request.get("op")
+    if operation == "connect":
+        tunnel(stream, request)
+    elif operation == "enumerate":
+        send_ok(stream, services=scan_services())
+    elif operation == "kill":
+        send_ok(stream, pids=kill_service(request.get("service", {})))
+    elif operation == "health":
+        send_ok(stream, health=health())
+    elif operation == "poweroff":
+        send_ok(stream)
+        stream.flush()
+        threading.Thread(
+            target=lambda: subprocess.run(["/bin/sh", "-c", "sync; poweroff"], check=False),
+            daemon=True,
+        ).start()
+    else:
+        raise ValueError("unknown control operation")
+
+
+def client(stream):
+    try:
+        while True:
+            handle(stream)
+    except (EOFError, ConnectionError, BrokenPipeError):
+        pass
+    except Exception as error:
+        try:
+            send_json(stream, {"ok": False, "error": str(error)[:65536]})
+        except OSError:
+            pass
+    finally:
+        try:
+            stream.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        stream.close()
+
+
+def main():
+    WORKDIR.mkdir(parents=True, exist_ok=True)
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("0.0.0.0", CONTROL_PORT))
+    server.listen(128)
+    print("agent-control: ready; native SSH/SFTP, transparent TCP/UDP", file=sys.stderr, flush=True)
+    while True:
+        stream, _ = server.accept()
+        stream.settimeout(30)
+        threading.Thread(target=client, args=(stream,), daemon=True).start()
+
+
+if __name__ == "__main__":
+    main()

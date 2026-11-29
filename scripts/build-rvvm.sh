@@ -11,19 +11,20 @@ SRC=${RVVM_DIR:-"$ROOT/build/rvvm-src"}
 OUT="$ROOT/build/rvvm-$PLATFORM"
 mkdir -p "$DEPS"
 if [ ! -f "$ARCHIVE" ]; then
-    curl --http1.1 --retry 3 --connect-timeout 20 -fL \
+    curl --http1.1 --retry 3 --connect-timeout 20 --max-time 300 -fL \
       "https://codeload.github.com/LekKit/RVVM/tar.gz/$COMMIT" -o "$ARCHIVE.tmp"
     mv "$ARCHIVE.tmp" "$ARCHIVE"
 fi
 printf '%s  %s\n' "$ARCHIVE_SHA" "$ARCHIVE" | sha256sum -c -
-if [ ! -f "$SRC/.agent-rvvm-commit" ]; then
+if [ ! -f "$SRC/.agent-rvvm-commit" ] || [ ! -f "$SRC/.agent-rvvm-revision" ] || \
+   [ "$(cat "$SRC/.agent-rvvm-commit")" != "$COMMIT" ] || \
+   [ "$(cat "$SRC/.agent-rvvm-revision")" != "transparent-v2" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
     tar -xzf "$ARCHIVE" --strip-components=1 -C "$SRC"
     printf '%s\n' "$COMMIT" > "$SRC/.agent-rvvm-commit"
-    (cd "$SRC" && patch -p1 < "$ROOT/patches/rvvm/0001-fail-closed-egress-policy.patch")
+    printf '%s\n' "transparent-v2" > "$SRC/.agent-rvvm-revision"
 fi
-[ "$(cat "$SRC/.agent-rvvm-commit")" = "$COMMIT" ] || { echo "RVVM source version mismatch" >&2; exit 1; }
 case "$PLATFORM" in
     linux)
         CC=${CC:-cc}; AR=${AR:-ar}; RANLIB=${RANLIB:-ranlib} ;;
@@ -35,8 +36,11 @@ case "$PLATFORM" in
     *) echo "usage: sh scripts/build-rvvm.sh [linux|windows]" >&2; exit 2 ;;
 esac
 rm -rf "$OUT"
+# RVVM's recursive object list omits sources used only by the shared target
+# when only a static library is requested. Build the shared object list too.
 make -C "$SRC" -j"${JOBS:-2}" CC="$CC" AR="$AR" RANLIB="$RANLIB" \
   USE_LTO=0 USE_GUI=0 USE_NET=1 USE_GDBSTUB=0 USE_JNI=0 USE_VFIO=0 \
-  USE_LIB=0 USE_LIB_STATIC=1 USE_LIB_SHARING=0 BUILDDIR="$OUT" lib
+  USE_LIB=1 USE_LIB_STATIC=1 USE_LIB_SHARING=0 BUILDDIR="$OUT" lib
 [ -f "$OUT/librvvm_static.a" ]
+"$AR" t "$OUT/librvvm_static.a" | grep -q 'elf_load'
 printf 'RVVM_DIR=%s\nRVVM_LIB_DIR=%s\n' "$SRC" "$OUT"

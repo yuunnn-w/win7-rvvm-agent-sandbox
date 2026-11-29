@@ -7,8 +7,6 @@ FIRMWARE=${1:?usage: sh scripts/build-linux.sh /absolute/path/to/fw_payload.bin}
 export RVVM_DIR=${RVVM_DIR:-"$ROOT/build/rvvm-src"}
 export RVVM_LIB_DIR="$ROOT/build/rvvm-linux"
 export AGENT_VM_FIRMWARE="$FIRMWARE"
-export LIBSSH2_LIB_DIR=${LIBSSH2_LIB_DIR:-$(pkg-config --variable=libdir libssh2)}
-export LIBSSH2_DEPS=${LIBSSH2_DEPS:-'ssl crypto z gpg-error dl pthread'}
 mkdir -p "$ROOT/dist"
 cd "$ROOT"
 cargo build --release --all-features

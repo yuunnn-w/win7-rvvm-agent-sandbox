@@ -17,8 +17,6 @@ fn main() {
     println!("cargo:rerun-if-env-changed=AGENT_VM_FIRMWARE");
     println!("cargo:rerun-if-env-changed=RVVM_DIR");
     println!("cargo:rerun-if-env-changed=RVVM_LIB_DIR");
-    println!("cargo:rerun-if-env-changed=LIBSSH2_LIB_DIR");
-    println!("cargo:rerun-if-env-changed=LIBSSH2_DEPS");
     println!("cargo:rerun-if-changed=csrc/rvvm_shim.c");
 
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
@@ -36,18 +34,6 @@ fn main() {
 
     if env::var_os("CARGO_FEATURE_RVVM").is_some() {
         build_rvvm_shim(&out);
-    }
-    if env::var_os("CARGO_FEATURE_SSH").is_some() {
-        let lib = env::var("LIBSSH2_LIB_DIR").expect("ssh feature requires LIBSSH2_LIB_DIR");
-        println!("cargo:rerun-if-changed={}/libssh2.a", lib);
-        println!("cargo:rustc-link-search=native={}", lib);
-        println!("cargo:rustc-link-lib=static=ssh2");
-        for dep in env::var("LIBSSH2_DEPS")
-            .unwrap_or_default()
-            .split_whitespace()
-        {
-            println!("cargo:rustc-link-lib={}", dep);
-        }
     }
 }
 

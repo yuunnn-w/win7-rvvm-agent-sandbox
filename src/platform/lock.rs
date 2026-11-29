@@ -10,8 +10,17 @@ pub struct DiskLock {
 
 impl DiskLock {
     pub fn acquire(disk: &Path) -> Result<Self> {
-        let path = lock_path(disk);
-        if let Some(parent) = path.parent() {
+        Self::acquire_at(
+            lock_path(disk),
+            &format!("disk is in use: {}", disk.display()),
+        )
+    }
+
+    pub fn acquire_at(path: PathBuf, message: &str) -> Result<Self> {
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
             std::fs::create_dir_all(parent)
                 .map_err(|e| Error::io(format!("create lock directory {}", parent.display()), e))?;
         }
@@ -24,12 +33,9 @@ impl DiskLock {
             .map_err(|e| Error::io(format!("open disk lock {}", path.display()), e))?;
         lock_file(&file).map_err(|e| {
             if e.raw_os_error().map(is_contended).unwrap_or(false) {
-                Error::new(
-                    ErrorCode::Busy,
-                    format!("disk is in use: {}", disk.display()),
-                )
+                Error::new(ErrorCode::Busy, message)
             } else {
-                Error::io(format!("lock disk {}", disk.display()), e)
+                Error::io(format!("lock {}", path.display()), e)
             }
         })?;
         Ok(Self { file })
@@ -174,6 +180,18 @@ fn is_contended(code: i32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn global_lock_rejects_another_vm_and_releases_on_drop() {
+        let path =
+            std::env::temp_dir().join(format!("agent-vm-global-{}.lock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let first = DiskLock::acquire_at(path.clone(), "another VM").unwrap();
+        assert!(DiskLock::acquire_at(path.clone(), "another VM").is_err());
+        drop(first);
+        assert!(DiskLock::acquire_at(path.clone(), "another VM").is_ok());
+        let _ = std::fs::remove_file(path);
+    }
 
     #[test]
     fn second_lock_is_rejected_and_first_can_be_reacquired() {

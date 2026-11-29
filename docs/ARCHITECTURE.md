@@ -1,96 +1,85 @@
 # 架构设计
 
-## 1. 目标与不变量
-
-系统向离线 Agent 提供真实 riscv64 Linux 工作区，而不是模拟 x86_64。以下不变量不能因新功能被绕过：
-
-1. 默认仅 `127.0.0.1` SSH；`isolated` 策略安装失败必须拒绝启动。
-2. 运行时只有一个可写虚拟盘；不隐式共享宿主目录，不执行宿主命令。
-3. 工作盘写路径使用排他锁和 RVVM 排他打开；备份／恢复只在停止后执行。
-4. 正式模式由 U-Boot 从盘内读取内核，不调用直接内核加载 API。
-5. 所有外部输入有大小、时间和路径上限；失败不静默降级。
-6. 实际验证报告必须区分 Linux、Wine、真实 Win7 和未测试。
-
-## 2. 模块与依赖方向
+## 1. 分层
 
 ```text
-src/main.rs
-  └── cli.rs                 参数、帮助、退出码，不含业务实现
-      ├── config.rs          Profile、网络、端点和跨命令校验
-      ├── disk.rs            模板、稀疏复制、备份、恢复、重置
-      ├── engine/            虚拟机生命周期接口
-      │   └── rvvm.rs        唯一 RVVM Rust FFI 生命周期所有者
-      ├── task/              任务规范、输出上限、连接配置
-      │   └── ssh.rs         静态 libssh2、通道、流式传输
-      ├── transfer/          确定性 USTAR/PAX 与安全落地
-      ├── platform/          文件锁、NTFS、稀疏区段、宿主预检
-      ├── hash.rs            无依赖 SHA-256 与常量时间比较
-      └── error.rs           稳定错误分类与进程退出码
-
-csrc/rvvm_shim.c             static inline、设备所有权、串口日志、TAP 策略
-patches/rvvm/                绑定固定 RVVM 提交的可审查 MPL 补丁
-guest/agent-task             Python 标准库任务 supervisor 与归档端点
-image/                       固定内核配置和可复现镜像入口
-scripts/                     获取、钉版、构建和验收自动化
+agent-vm run/start
+  ├─ 磁盘锁、稀疏模板和 RVVM 生命周期
+  ├─ 用户态 NAT：来宾正常主动联网
+  ├─ 私有 TCP 控制转发：宿主 127.0.0.1:随机端口 → 来宾 18773
+  └─ Publisher：扫描结果 → 宿主同地址/同端口监听 → 控制隧道 → 来宾 socket
+                                      │
+                                      └─ Xshell/Xftp → 宿主 22 → 来宾 sshd/SFTP
 ```
 
-规则：`engine`、`task` 和 `transfer` 可以依赖领域与平台接口；领域模块不得反向调用 FFI。新功能先加入规范与测试，再实现适配器。CLI 不直接包含 `unsafe`。RVVM 的 C 指针由 `Machine` 独占，事件循环和取消监控线程结束后才释放。
+SSH/SFTP 只使用自动发布产生的数据隧道，不需要控制协议参与会话内容、权限或文件操作。
 
-## 3. 构建形态
+## 2. 用户态网络
 
-- 默认 `core-only`：执行领域、磁盘、归档和任务规范测试，不包含引擎。
-- `rvvm`：必须同时提供 `RVVM_DIR`、`RVVM_LIB_DIR` 和 `AGENT_VM_FIRMWARE`，缺一项即构建失败。
-- `ssh`：必须提供静态 `LIBSSH2_LIB_DIR`；产品 Windows 使用 WinCNG 和 RSA-SHA2。
-- `all-features` 是完整形态。CI 必须构建最终 bin，不能只链接测试目标。
+RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿主 socket 转换。来宾有私有 DHCP 地址，但没有宿主 LAN 的独立 DHCP 租约；不需要桥接或 TAP 驱动。
 
-项目自有 Rust 代码无 crates.io 依赖。`-Z build-std` 的依赖来自钉版 Rust 源码，其锁文件与缓存属于发布供应链，不是业务依赖。
+默认 `on` 对应普通上游 NAT 行为。旧 `isolated` 状态化出口补丁已删除。`off` 不创建 NIC，也不提供后台 `start` 所需的控制通道。
 
-## 4. 磁盘一致性
+## 3. 私有控制通道
 
-### 克隆
+宿主先保留一个 `127.0.0.1:0` 端口，C shim 用 RVVM `tap_portfwd` 将其转发到来宾 `18773`。该端口不自动发布，也不要求来宾 sshd 存在。
 
-模板 → 同目录临时文件 → 稀疏区段复制 → `set_len` → `sync_all` → 原子改名。目标已存在即失败，不覆盖唯一工作盘。Linux 使用 `SEEK_DATA/SEEK_HOLE`；Windows 使用 `FSCTL_QUERY_ALLOCATED_RANGES`；不支持时才回退顺序复制。
+协议只有两类：
 
-### 备份
+- 小 JSON 请求：`enumerate`、`health`、`poweroff`、冲突服务的 `kill`。
+- 二进制数据隧道：`connect`，后续承载 TCP 字节流或带长度的 UDP 数据报。
 
-持有排他锁，按分配区段读取并计算完整逻辑内容 SHA-256，空洞直接进入哈希而无需读盘。镜像与 JSON 清单分别落盘。清单记录格式、逻辑大小、哈希、时间、控制面和 RVVM 版本。
+没有 shell、任务、Base64 stdin、tar、SFTP 或业务凭据字段。宿主私钥、来宾 SSH 主机密钥和 Xshell 配置都不进入该通道。
 
-### 恢复／重置
+## 4. 自动发布
 
-恢复先保留 `pre-restore`，替换后重新校验；重置需要 `--yes`，把当前盘改名为 `pre-reset`，模板安装失败立即回滚。临时文件名含进程和序列，不使用可预测共享目标。
+宿主约每 750 ms 请求来宾监听列表：
 
-### 动态回收
+- `/proc/net/tcp` 中状态为 `0A` 的 IPv4 `LISTEN`；
+- `/proc/net/udp` 中远端地址和端口均为空的 IPv4 绑定。
 
-来宾 ext4 使用 `discard`，NVMe DSM Deallocate 进入 `rvvm_blk_trim`。Linux 宿主调用 `FALLOC_FL_PUNCH_HOLE|KEEP_SIZE`，Windows 宿主调用 NTFS 稀疏零化／回收接口。周期 `fstrim` 处理历史遗漏。逻辑容量恒定，宿主分配随写入和 TRIM 改变。
+排除 DHCP 67/68、控制端口和主动连接的 UDP socket。来宾 loopback 地址保持为宿主 loopback；其他来宾绑定地址映射为宿主 `0.0.0.0`。
 
-## 5. 网络状态机
+宿主接受 TCP 连接后，通过控制通道让来宾代理连接目标监听地址；UDP 则由来宾代理创建本地数据报 socket。来宾仅监听 `127.0.0.1` 时，由代理在来宾内部代连，因此普通 NAT 的固定端口转发不能替代这层代理。
 
-```text
-off       不创建 NIC/TAP。
-isolated  DHCP 仅到虚拟网关；UDP/ICMP 主动流量拒绝；
-          无 inbound 标记的 TCP 元组（包括来宾新 SYN）拒绝；
-          仅宿主 portfwd accept 产生的会话带 inbound 标记，可继续握手和传输。
-nat       显式允许用户态 NAT，同时过滤 loopback、组播等危险特殊地址。
-```
+同一服务重启但地址和端口不变时，新连接会使用新的来宾 socket。旧 TCP/UDP 会话不能承诺跨进程重启保留。
 
-策略在 TAP 绑定 NIC、启动线程之前设置。任何不支持的策略或端口绑定错误都使启动失败。
+## 5. 端口冲突
 
-## 6. 任务生命周期
+宿主 `bind()` 返回 `AddrInUse` 时：
 
-```text
-validated spec → running → finished
-                       ├── timeout（TERM，5 秒宽限，KILL）
-                       ├── cancelled（同一进程组）
-                       ├── lost（重启或 supervisor 异常退出）
-                       └── failed（无法启动或 supervisor 内部错误）
-```
+1. 宿主记录地址和错误；
+2. 来宾代理通过 socket inode 查找持有进程；
+3. 发信号前再次确认 socket 仍由该进程持有；
+4. 向目标服务进程发送 `SIGTERM`；
+5. 虚拟机、私有控制和其他服务继续运行。
 
-任务目录、状态和输出持久化。stdout/stderr 分别限量并持续排空；超过上限丢弃后续内容但保留截断标记。`run` 不输出内部任务 ID；只有 `task-start` 返回 ID。密码学、进程创建和归档分别由 libssh2、Python supervisor 与 Rust 校验器负责，不手写 SSH 密码学。
+`ports` 保留近期冲突记录。错误也写入串口／来宾代理日志。这个错误由代理产生，不伪装成来宾程序自己的 `bind()` 错误。
 
-## 7. 扩展规则
+非“地址已占用”的绑定错误不会停止来宾服务，只记录并重试。
 
-- 新引擎实现独立适配模块，不能改变磁盘与任务安全不变量。
-- 新网络模式必须先定义状态化策略和对抗测试；禁止把 isolated 映射成 nat。
-- 新归档类型必须满足同一安全落地接口，不允许直接调用宿主 `tar` 解压不可信内容。
-- 新 crate／C 依赖需要 ADR、Win7 API 审计、许可证和静态构建证据。
-- 新平台能力以 `support/unsupported/untested` 三态报告；未测不得写成支持。
+## 6. 原生 SSH 与权限
+
+来宾 OpenSSH 启用公钥、密码、root 登录、TCP 转发、隧道和 X11；实际能否认证仍取决于账户密码／密钥。SFTP 使用 OpenSSH 自带 subsystem。
+
+项目不设置 chroot、目录映射、命令白名单或文件归档检查。登录 root 后即为正常的 Linux root。宿主仅开放用户实际监听的端口，不替代 SSH 认证。
+
+## 7. 配置、实例与启动决策
+
+无参数 exe 读取同目录 `agent-vm.ini`。文件不存在时生成 `[vm]` 默认 2 vCPU、2048 MiB、8 GiB 和空的 `[paths]` 示例，然后退出。已有文件但没有任何 image/disk 来源时拒绝启动。
+
+硬件只来自显式命令行、配置文件和内置默认值，依次覆盖；不写入工作盘。配置相对路径以配置目录为基准。只有 image 时派生 `disk/<镜像名>.work.img` 并原子回写 disk；已有 disk 总是优先于 image；缺失 disk 且 image 不存在时拒绝启动。
+
+新模板是 GPT，旧 MBR 盘保持兼容。`--disk-size-gib` 是显式 raw 扩容请求，不缩小；来宾启动服务用原生 Linux 工具消费新增空间。
+
+启动前按 MBR/GPT 分区偏移读取 ext4 超级块，`used = total_blocks - free_blocks`，包含文件系统元数据且不把稀疏空洞计入。配置与命令行容量若小于 raw 文件、文件系统逻辑容量或已用空间的 120%（向上取整），拒绝启动。最终启动锁下再次校验；新建盘失败会清理半成品。
+
+## 8. 实例、控制台与恢复
+
+`run` 持有全局锁与磁盘锁，RVVM 事件循环在服务线程运行；`start` 派生后台 `run`。无参数 exe 在已有实例时只附加原生 root SSH；新实例显示串口日志后附加 SSH。控制台不是服务，关闭它不会关机。
+
+RVVM 上游 `reboot` 对同一机器执行 reset state 并重跑固件，`poweroff` 才退出事件循环。控制台通过后台实例与 SSH 可用性重连，不拦截或重写来宾命令。
+
+实例记录包含 PID 和控制端口但需真实健康检查；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。
+
+磁盘备份、恢复、重置和稀疏 TRIM 保持独立。文件浏览、编辑和复制不在磁盘模块中实现，全部交给原生 SSH/SFTP。

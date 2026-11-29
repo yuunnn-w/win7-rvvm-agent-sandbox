@@ -1,7 +1,7 @@
 .PHONY: test check linux win7
 
 test:
-	cargo test --no-default-features
+	cargo test --no-default-features -- --test-threads=1
 
 check:
 	sh scripts/check-core.sh

@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Use normal Linux tools to consume raw-disk growth; never shrink or reformat.
+set -eu
+DISK=/dev/nvme0n1
+PARTITION=/dev/nvme0n1p1
+[ -b "$DISK" ] && [ -b "$PARTITION" ] || exit 0
+
+if [ "$(blkid -p -o value -s PTTYPE "$DISK" 2>/dev/null || true)" = gpt ]; then
+    # Move the secondary GPT to the end after a raw image expansion.
+    sgdisk -e "$DISK"
+fi
+set +e
+OUTPUT=$(growpart "$DISK" 1 2>&1)
+STATUS=$?
+set -e
+printf '%s\n' "$OUTPUT"
+# growpart uses 1 for NOCHANGE and other values for real failures.
+if [ "$STATUS" -eq 0 ]; then
+    resize2fs "$PARTITION"
+elif [ "$STATUS" -ne 1 ]; then
+    exit "$STATUS"
+fi

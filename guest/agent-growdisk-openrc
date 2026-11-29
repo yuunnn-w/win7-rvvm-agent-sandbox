@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# SPDX-License-Identifier: GPL-3.0-only
+description="Consume virtual disk growth with native Linux tools"
+
+depend() {
+    need localmount
+    before networking agent-control sshd
+}
+
+start() {
+    ebegin "Growing the guest partition if the virtual disk expanded"
+    /usr/local/bin/agent-growdisk
+    eend $?
+}

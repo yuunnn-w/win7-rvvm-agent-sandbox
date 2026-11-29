@@ -1,71 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::config::{ConsoleMode, NetworkMode, Profile, RunConfig, SshEndpoint};
+use crate::config::{ConsoleMode, NetworkMode, RunConfig};
+use crate::control;
 use crate::disk;
 use crate::engine;
 use crate::error::{Error, ErrorCode, Result};
-#[cfg(feature = "ssh")]
-use crate::task::TaskOutput;
-use crate::task::{ConnectionConfig, TaskSpec};
-#[cfg(feature = "ssh")]
-use crate::transfer::TransferLimits;
-use std::collections::BTreeMap;
+use crate::instance;
+use crate::json::Json;
+use crate::settings::{self, Settings};
 use std::ffi::OsString;
-use std::io::Read;
-#[cfg(feature = "ssh")]
-use std::io::Write;
 use std::path::PathBuf;
 
-const HELP: &str = r#"agent-vm 0.1.0 — offline riscv64 Linux development sandbox
+const HELP: &str = r#"agent-vm 0.2.0 — a simple transparent riscv64 Linux VM
 
-USAGE:
-  agent-vm run [--template FILE] [--disk FILE] [--profile agent-dev|minimal]
-               [--network isolated|off|nat] [--ssh IPv4:PORT]
-               [--console file|stdio] [--console-log FILE] [--ephemeral]
-  agent-vm create --template FILE --disk FILE
+NO-ARGUMENT USE:
+  agent-vm reads agent-vm.ini beside the executable. On first launch it writes
+  the file (2 CPUs, 2048 MiB, 8 GiB) and exits without starting a VM.
+  Fill [paths] image to create a VM, or disk to boot an existing disk.
+  Existing disk wins when both are set. A missing disk is created from image.
+
+COMMANDS:
+  agent-vm run [--config FILE] [--image FILE] [--disk FILE]
+               [--memory-mib N] [--cpus N] [--disk-size-gib N]
+               [--network on|off] [--console file|stdio] [--console-log FILE]
+               [--console-log-limit-mib N] [--ephemeral] [--instance-file FILE]
+  agent-vm start [run options]       Start in the background
+  agent-vm stop [--config FILE] [--instance FILE]    Graceful shutdown
+  agent-vm ports [--config FILE] [--instance FILE]   Show TCP/UDP publications
+  agent-vm health [--config FILE] [--instance FILE]  Check the control channel
+  agent-vm create --image FILE --disk FILE [--disk-size-gib N]
   agent-vm inspect --disk FILE [--hash]
   agent-vm backup --disk FILE [--backups DIR]
   agent-vm restore --disk FILE --backup FILE
-  agent-vm reset --template FILE --disk FILE --yes
+  agent-vm reset --image FILE --disk FILE --yes
   agent-vm verify --backup FILE --sha256 HEX
 
-SSH commands (require the ssh feature and a private key):
-  agent-vm health --key FILE [connection options]
-  agent-vm poweroff --user root --key FILE [connection options]
-  agent-vm exec --key FILE [task options] -- COMMAND [ARG ...]
-  agent-vm task-start --key FILE [task options] -- COMMAND [ARG ...]
-  agent-vm task-wait --key FILE --task-id ID
-  agent-vm task-status --key FILE --task-id ID
-  agent-vm task-cancel --key FILE --task-id ID
-  agent-vm import --key FILE --source DIR
-  agent-vm export --key FILE --destination NEW_DIR
+PRECEDENCE:
+  Explicit command-line hardware > agent-vm.ini > built-in 2 CPU / 2 GiB / 8 GiB.
+  Hardware is not hidden inside disk files. Config paths are relative to the
+  config file; command-line paths are relative to the current directory.
+  Config disk_size_gib only sizes new disks. Explicit --disk-size-gib expands
+  a raw disk, never shrinks it. Any configured size below raw/filesystem size or
+  guest used bytes * 120% is rejected before boot. inspect reports these values.
+  Native Linux sgdisk/growpart/resize2fs consume approved growth at boot.
 
-Connection options:
-  --ssh IPv4:PORT              Default: 127.0.0.1:2222
-  --user NAME                  Default: agent
-  --host-key-file FILE         Default: agent-work.ssh-host-key
-  --trust-on-first-use         Persist a new host key after console verification
-  --connect-timeout SECONDS    Default: 30
+DAILY USE:
+  ssh root@127.0.0.1
+  sftp root@127.0.0.1
+  Xshell/Xftp use native OpenSSH/SFTP. No agent keys, task agent, archive
+  protocol or directory restrictions. Root has normal Linux root access.
 
-Task options:
-  --task-id ID                 Reconnectable deterministic identifier
-  --cwd /workspace[/...]       Guest working directory
-  --env KEY=VALUE              Whitelisted environment; repeatable
-  --timeout SECONDS            Default: 3600
-  --output-limit-kib N         Default: 1024, maximum: 65536
-  --memory-mib N               Guest RLIMIT_AS
-  --pids N                     Guest RLIMIT_NPROC for the agent user
-  --stdin-file FILE            Use '-' for bounded standard input
-
-High-risk operations:
-  reset requires --yes. Non-loopback run listeners require --allow-remote-ssh.
-  nat enables guest egress. isolated is fail-closed and is the default.
+NETWORKING:
+  Default user-mode NAT needs no host TAP, bridge or router lease. Guest TCP
+  listeners and unconnected UDP binds are mirrored at the same host IPv4/port.
+  Host address conflicts stop only the owning guest service; the VM stays up.
 "#;
 
 pub fn main_entry() -> i32 {
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.is_empty() {
-        print!("{}", HELP);
-        return 2;
+        return match run_from_default_config() {
+            Ok(code) => code,
+            Err(error) => report_error(error),
+        };
     }
     let command = args
         .remove(0)
@@ -74,11 +70,39 @@ pub fn main_entry() -> i32 {
     let mut cursor = Cursor::new(args);
     match dispatch(&command, &mut cursor) {
         Ok(code) => code,
-        Err(error) => {
-            eprintln!("agent-vm[{:?}]: {}", error.code, error.message);
-            error.exit_code()
-        }
+        Err(error) => report_error(error),
     }
+}
+
+fn report_error(error: Error) -> i32 {
+    eprintln!("agent-vm[{:?}]: {}", error.code, error.message);
+    error.exit_code()
+}
+
+fn run_from_default_config() -> Result<i32> {
+    crate::console::ensure_console();
+    let path = settings::default_path()?;
+    if !path.exists() {
+        Settings::load(&path, true)?;
+        eprintln!(
+            "agent-vm: created {}; fill [paths] image or disk before starting",
+            path.display()
+        );
+        return Ok(0);
+    }
+    let settings = Settings::load(&path, false)?;
+    let instance_path = settings.default_instance_file();
+    if instance::live(&instance_path).is_some() {
+        return crate::console::run(&settings);
+    }
+    instance::clear_stale(&instance_path)?;
+    let mut cursor = Cursor::new(Vec::new());
+    cursor.config_file = Some(path);
+    let mut config = run_options(&mut cursor)?;
+    config.console_settings = Some(settings);
+    config.attach_console = true;
+    let report = engine::run(&config)?;
+    Ok(if report.interrupted { 130 } else { 0 })
 }
 
 fn dispatch(command: &str, cursor: &mut Cursor) -> Result<i32> {
@@ -97,21 +121,16 @@ fn dispatch(command: &str, cursor: &mut Cursor) -> Result<i32> {
             Ok(0)
         }
         "run" => run_command(cursor),
+        "start" => start_command(cursor),
+        "stop" | "poweroff" => stop_command(cursor),
+        "ports" => ports_command(cursor),
+        "health" => health_command(cursor),
         "create" => create_command(cursor),
         "inspect" => inspect_command(cursor),
         "backup" => backup_command(cursor),
         "restore" => restore_command(cursor),
         "reset" => reset_command(cursor),
         "verify" => verify_command(cursor),
-        "health" => health_command(cursor),
-        "poweroff" => poweroff_command(cursor),
-        "exec" => task_command(cursor, TaskAction::Run),
-        "task-start" => task_command(cursor, TaskAction::Start),
-        "task-wait" => id_task_command(cursor, IdTaskAction::Wait),
-        "task-status" => id_task_command(cursor, IdTaskAction::Status),
-        "task-cancel" => id_task_command(cursor, IdTaskAction::Cancel),
-        "import" => transfer_command(cursor, TransferAction::Import),
-        "export" => transfer_command(cursor, TransferAction::Export),
         _ => Err(Error::new(
             ErrorCode::Usage,
             format!("unknown command '{}'; use --help", command),
@@ -120,49 +139,51 @@ fn dispatch(command: &str, cursor: &mut Cursor) -> Result<i32> {
 }
 
 fn features() -> String {
-    let mut values = Vec::new();
     if cfg!(feature = "rvvm") {
-        values.push("rvvm");
-    }
-    if cfg!(feature = "ssh") {
-        values.push("ssh");
-    }
-    if values.is_empty() {
-        "core-only".into()
+        "rvvm,native-ssh-sftp,transparent-tcp-udp".into()
     } else {
-        values.join(",")
+        "core-only".into()
     }
 }
 
-fn run_command(cursor: &mut Cursor) -> Result<i32> {
+fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
+    cursor.take_config()?;
+    let config_path = cursor
+        .config_file
+        .clone()
+        .unwrap_or(settings::default_path()?);
+    let settings = Settings::load(&config_path, true)?;
     let mut config = RunConfig {
-        template: PathBuf::from("agent-template.img"),
-        disk: PathBuf::from("agent-work.img"),
-        profile: Profile::AgentDev,
-        network: NetworkMode::Isolated,
-        ssh: Some("127.0.0.1:2222".parse().unwrap()),
-        console: ConsoleMode::File,
-        console_log: PathBuf::from("logs/serial.log"),
-        console_log_limit: 16 * 1024 * 1024,
-        ephemeral: false,
-        allow_remote_ssh: false,
+        hardware: settings.hardware,
+        settings_file: Some(config_path.clone()),
+        ..RunConfig::default()
     };
-    let mut explicit_ssh = false;
+    if let Some(disk) = settings.disk.clone() {
+        config.set_disk(disk);
+    }
+    if let Some(image) = settings.image.clone() {
+        config.image = image;
+    }
+    let mut image_cli = None;
+    let mut disk_cli = None;
     while let Some(flag) = cursor.flag()? {
         match flag.as_str() {
-            "--template" => config.template = cursor.path(&flag)?,
-            "--disk" => config.disk = cursor.path(&flag)?,
-            "--profile" => config.profile = cursor.text(&flag)?.parse()?,
-            "--network" => config.network = cursor.text(&flag)?.parse()?,
-            "--ssh" => {
-                explicit_ssh = true;
-                let value = cursor.text(&flag)?;
-                config.ssh = if value == "off" {
-                    None
-                } else {
-                    Some(value.parse()?)
-                };
+            "--config" => {
+                return Err(Error::new(
+                    ErrorCode::Configuration,
+                    "--config must precede other run options",
+                ));
             }
+            "--image" | "--template" => image_cli = Some(cursor.path(&flag)?),
+            "--disk" => disk_cli = Some(cursor.path(&flag)?),
+            "--memory-mib" => config.hardware.memory_mib = number(cursor.text(&flag)?, &flag)?,
+            "--cpus" => config.hardware.cpus = number(cursor.text(&flag)?, &flag)?,
+            "--disk-size-gib" => {
+                let size = number(cursor.text(&flag)?, &flag)?;
+                config.expand_disk = Some(size);
+                config.hardware.disk_size_gib = size;
+            }
+            "--network" => config.network = cursor.text(&flag)?.parse()?,
             "--console" => config.console = cursor.text(&flag)?.parse()?,
             "--console-log" => config.console_log = cursor.path(&flag)?,
             "--console-log-limit-mib" => {
@@ -173,13 +194,63 @@ fn run_command(cursor: &mut Cursor) -> Result<i32> {
                     })?
             }
             "--ephemeral" => config.ephemeral = true,
-            "--allow-remote-ssh" => config.allow_remote_ssh = true,
+            "--instance-file" => {
+                config.instance_file = cursor.path(&flag)?;
+                config.ports_file = instance::ports_path(&config.instance_file);
+            }
             _ => return Err(unknown(flag)),
         }
     }
-    if config.network == NetworkMode::Off && !explicit_ssh {
-        config.ssh = None;
+    if let Some(image) = image_cli {
+        config.image = image;
+        config.image_explicit = true;
     }
+    if let Some(disk) = disk_cli {
+        config.set_disk(disk);
+        config.disk_explicit = true;
+    }
+    resolve_run_config(config, settings)
+}
+
+fn resolve_run_config(mut config: RunConfig, settings: Settings) -> Result<RunConfig> {
+    let has_image_setting = settings.image_explicit || config.image_explicit;
+    let has_disk_setting = settings.disk.is_some() || config.disk_explicit;
+    if !has_image_setting && !has_disk_setting {
+        return Err(Error::new(
+            ErrorCode::Configuration,
+            "no VM launch source: fill image or disk in agent-vm.ini, or pass --image/--disk",
+        ));
+    }
+    if !has_disk_setting && has_image_setting {
+        let derived = settings::derived_disk(&settings.base, &config.image);
+        config.set_disk(derived);
+    }
+    if !config.disk.exists() {
+        if !config.image.is_file() {
+            return Err(Error::new(
+                ErrorCode::Configuration,
+                format!(
+                    "disk {} does not exist and Linux image {} is absent; configure a valid image first",
+                    config.disk.display(),
+                    config.image.display()
+                ),
+            ));
+        }
+    } else {
+        config.disk = std::fs::canonicalize(&config.disk).unwrap_or(config.disk);
+    }
+    if config.image == config.disk {
+        return Err(Error::new(
+            ErrorCode::Configuration,
+            "Linux image and work disk must be different paths",
+        ));
+    }
+    config.validate()?;
+    Ok(config)
+}
+
+fn run_command(cursor: &mut Cursor) -> Result<i32> {
+    let config = run_options(cursor)?;
     let report = engine::run(&config)?;
     eprintln!(
         "agent-vm: stopped; disk={} created={} ephemeral={}",
@@ -190,19 +261,158 @@ fn run_command(cursor: &mut Cursor) -> Result<i32> {
     Ok(if report.interrupted { 130 } else { 0 })
 }
 
-fn create_command(cursor: &mut Cursor) -> Result<i32> {
-    let mut template = None;
-    let mut disk_path = None;
+fn start_command(cursor: &mut Cursor) -> Result<i32> {
+    let mut config = run_options(cursor)?;
+    if config.network == NetworkMode::Off {
+        return Err(Error::new(
+            ErrorCode::Configuration,
+            "background start needs --network on for the private control channel",
+        ));
+    }
+    if !config.ephemeral && !config.disk.exists() {
+        disk::clone_image_sized(
+            &config.image,
+            &config.disk,
+            Some(config.hardware.disk_size_gib),
+        )?;
+        if let Some(settings_file) = &config.settings_file {
+            Settings::load(settings_file, false)?.persist_disk(&config.disk)?;
+        }
+    }
+    config.console = ConsoleMode::File;
+    let arguments = run_arguments(&config);
+    let pid = instance::start_background(arguments, &config.instance_file)?;
+    println!(
+        "started=true\npid={}\ndisk={}\ninstance={}",
+        pid,
+        config.disk.display(),
+        config.instance_file.display()
+    );
+    Ok(0)
+}
+
+fn run_arguments(config: &RunConfig) -> Vec<OsString> {
+    let mut arguments = Vec::new();
+    let mut option = |name: &str, value: OsString| {
+        arguments.push(OsString::from(name));
+        arguments.push(value);
+    };
+    if let Some(path) = &config.settings_file {
+        option("--config", path.as_os_str().to_owned());
+    }
+    option("--image", config.image.as_os_str().to_owned());
+    option("--disk", config.disk.as_os_str().to_owned());
+    option(
+        "--memory-mib",
+        config.hardware.memory_mib.to_string().into(),
+    );
+    option("--cpus", config.hardware.cpus.to_string().into());
+    option("--network", config.network.to_string().into());
+    option("--console", config.console.to_string().into());
+    option("--console-log", config.console_log.as_os_str().to_owned());
+    option(
+        "--console-log-limit-mib",
+        (config.console_log_limit / (1024 * 1024))
+            .to_string()
+            .into(),
+    );
+    if let Some(size) = config.expand_disk {
+        option("--disk-size-gib", size.to_string().into());
+    }
+    option(
+        "--instance-file",
+        config.instance_file.as_os_str().to_owned(),
+    );
+    if config.ephemeral {
+        arguments.push("--ephemeral".into());
+    }
+    arguments
+}
+
+fn instance_option(cursor: &mut Cursor) -> Result<PathBuf> {
+    cursor.take_config()?;
+    let config_path = cursor
+        .config_file
+        .clone()
+        .unwrap_or(settings::default_path()?);
+    let settings = Settings::load(&config_path, false)?;
+    let mut path = settings
+        .disk
+        .map(|disk| crate::config::sibling_with_suffix(&disk, ".instance.json"))
+        .unwrap_or_else(|| RunConfig::default().instance_file);
     while let Some(flag) = cursor.flag()? {
         match flag.as_str() {
-            "--template" => template = Some(cursor.path(&flag)?),
-            "--disk" => disk_path = Some(cursor.path(&flag)?),
+            "--instance" | "--instance-file" => path = cursor.path(&flag)?,
             _ => return Err(unknown(flag)),
         }
     }
-    let template = required(template, "--template")?;
+    Ok(path)
+}
+
+fn stop_command(cursor: &mut Cursor) -> Result<i32> {
+    let path = instance_option(cursor)?;
+    let target = instance::read(&path)?;
+    control::poweroff(target.control_port)?;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while path.exists() {
+        if std::time::Instant::now() >= deadline {
+            return Err(Error::new(
+                ErrorCode::Timeout,
+                "guest shutdown was requested but the instance is still stopping",
+            ));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    println!("stopped=true\npid={}", target.pid);
+    Ok(0)
+}
+
+fn ports_command(cursor: &mut Cursor) -> Result<i32> {
+    let path = instance_option(cursor)?;
+    instance::read(&path)?;
+    let status = crate::publisher::read_status(&instance::ports_path(&path))?;
+    let services = status
+        .get("services")
+        .and_then(Json::as_array)
+        .unwrap_or_default();
+    for service in services {
+        println!(
+            "{}\t{}\t{}\t{}\t{}",
+            service
+                .get("protocol")
+                .and_then(Json::as_str)
+                .unwrap_or("?"),
+            service.get("guest").and_then(Json::as_str).unwrap_or("?"),
+            service.get("host").and_then(Json::as_str).unwrap_or("?"),
+            service.get("state").and_then(Json::as_str).unwrap_or("?"),
+            service.get("error").and_then(Json::as_str).unwrap_or("")
+        );
+    }
+    Ok(0)
+}
+
+fn health_command(cursor: &mut Cursor) -> Result<i32> {
+    let path = instance_option(cursor)?;
+    let target = instance::read(&path)?;
+    println!("{}", control::health(target.control_port)?);
+    Ok(0)
+}
+
+fn create_command(cursor: &mut Cursor) -> Result<i32> {
+    let mut image = None;
+    let mut disk_path = None;
+    let mut size = None;
+    while let Some(flag) = cursor.flag()? {
+        match flag.as_str() {
+            "--image" | "--template" => image = Some(cursor.path(&flag)?),
+            "--disk" => disk_path = Some(cursor.path(&flag)?),
+            "--disk-size-gib" => size = Some(number(cursor.text(&flag)?, &flag)?),
+            _ => return Err(unknown(flag)),
+        }
+    }
+    let image = required(image, "--image")?;
     let disk_path = required(disk_path, "--disk")?;
-    disk::clone_image(&template, &disk_path)?;
+    disk::clone_image_sized(&image, &disk_path, size)?;
     println!("created={}", disk_path.display());
     Ok(0)
 }
@@ -217,13 +427,18 @@ fn inspect_command(cursor: &mut Cursor) -> Result<i32> {
             _ => return Err(unknown(flag)),
         }
     }
-    let info = disk::inspect_disk(&required(disk_path, "--disk")?, with_hash)?;
+    let disk_path = required(disk_path, "--disk")?;
+    let info = disk::inspect_disk(&disk_path, with_hash)?;
+    let capacity = crate::capacity::inspect_capacity(&disk_path)?;
     println!(
-        "path={}\nlogical_bytes={}\nallocated_bytes={}\nsha256={}",
+        "path={}\nlogical_bytes={}\nallocated_bytes={}\nsha256={}\nguest_fs_total_bytes={}\nguest_fs_used_bytes={}\nguest_minimum_120_percent_bytes={}",
         info.path.display(),
         info.logical_bytes,
         info.allocated_bytes,
-        info.sha256
+        info.sha256,
+        capacity.filesystem_total_bytes,
+        capacity.filesystem_used_bytes,
+        capacity.minimum_with_headroom_bytes
     );
     Ok(0)
 }
@@ -273,14 +488,14 @@ fn reset_command(cursor: &mut Cursor) -> Result<i32> {
     let mut confirmed = false;
     while let Some(flag) = cursor.flag()? {
         match flag.as_str() {
-            "--template" => template = Some(cursor.path(&flag)?),
+            "--image" | "--template" => template = Some(cursor.path(&flag)?),
             "--disk" => disk_path = Some(cursor.path(&flag)?),
             "--yes" => confirmed = true,
             _ => return Err(unknown(flag)),
         }
     }
     let preserved = disk::reset(
-        &required(template, "--template")?,
+        &required(template, "--image")?,
         &required(disk_path, "--disk")?,
         confirmed,
     )?;
@@ -306,355 +521,21 @@ fn verify_command(cursor: &mut Cursor) -> Result<i32> {
     Ok(0)
 }
 
-struct ConnectionBuilder {
-    endpoint: SshEndpoint,
-    user: String,
-    key: Option<PathBuf>,
-    host_key_file: PathBuf,
-    trust: bool,
-    timeout: u64,
-}
-
-impl ConnectionBuilder {
-    fn new() -> Self {
-        Self {
-            endpoint: "127.0.0.1:2222".parse().unwrap(),
-            user: "agent".into(),
-            key: None,
-            host_key_file: PathBuf::from("agent-work.ssh-host-key"),
-            trust: false,
-            timeout: 30,
-        }
-    }
-
-    fn option(&mut self, flag: &str, cursor: &mut Cursor) -> Result<bool> {
-        match flag {
-            "--ssh" => self.endpoint = cursor.text(flag)?.parse()?,
-            "--user" => self.user = cursor.text(flag)?,
-            "--key" => self.key = Some(cursor.path(flag)?),
-            "--host-key-file" => self.host_key_file = cursor.path(flag)?,
-            "--trust-on-first-use" => self.trust = true,
-            "--connect-timeout" => self.timeout = number::<u64>(cursor.text(flag)?, flag)?,
-            _ => return Ok(false),
-        }
-        Ok(true)
-    }
-
-    fn build(self) -> Result<ConnectionConfig> {
-        let config = ConnectionConfig {
-            endpoint: self.endpoint,
-            user: self.user,
-            private_key: required(self.key, "--key")?,
-            host_key_file: self.host_key_file,
-            trust_on_first_use: self.trust,
-            timeout_seconds: self.timeout,
-        };
-        config.validate()?;
-        Ok(config)
-    }
-}
-
-#[derive(Clone, Copy)]
-enum TaskAction {
-    Run,
-    Start,
-}
-
-fn task_command(cursor: &mut Cursor, action: TaskAction) -> Result<i32> {
-    let mut connection = ConnectionBuilder::new();
-    let mut id = None;
-    let mut cwd = "/workspace".to_owned();
-    let mut environment = BTreeMap::new();
-    let mut timeout = 3600u64;
-    let mut output_limit = 1024usize * 1024;
-    let mut memory = None;
-    let mut pids = None;
-    let mut stdin = Vec::new();
-    let command;
-    loop {
-        let flag = cursor.flag()?.ok_or_else(|| {
-            Error::new(
-                ErrorCode::Usage,
-                "task command requires -- followed by COMMAND",
-            )
-        })?;
-        if flag == "--" {
-            command = cursor.remaining_utf8()?;
-            break;
-        }
-        if connection.option(&flag, cursor)? {
-            continue;
-        }
-        match flag.as_str() {
-            "--task-id" => id = Some(cursor.text(&flag)?),
-            "--cwd" => cwd = cursor.text(&flag)?,
-            "--env" => {
-                let value = cursor.text(&flag)?;
-                let (key, value) = value.split_once('=').ok_or_else(|| {
-                    Error::new(ErrorCode::Configuration, "--env requires KEY=VALUE")
-                })?;
-                environment.insert(key.to_owned(), value.to_owned());
-            }
-            "--timeout" => timeout = number::<u64>(cursor.text(&flag)?, &flag)?,
-            "--output-limit-kib" => {
-                output_limit = number::<u64>(cursor.text(&flag)?, &flag)?
-                    .checked_mul(1024)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| Error::new(ErrorCode::Configuration, "output limit overflow"))?
-            }
-            "--memory-mib" => memory = Some(number::<u64>(cursor.text(&flag)?, &flag)?),
-            "--pids" => {
-                pids = Some(
-                    number::<u64>(cursor.text(&flag)?, &flag)?
-                        .try_into()
-                        .map_err(|_| Error::new(ErrorCode::Configuration, "PID limit overflow"))?,
-                )
-            }
-            "--stdin-file" => stdin = read_bounded(&cursor.path(&flag)?, 64 * 1024 * 1024)?,
-            _ => return Err(unknown(flag)),
-        }
-    }
-    let connection = connection.build()?;
-    let mut spec = TaskSpec::new(command)?;
-    if let Some(id) = id {
-        spec.id = id;
-    }
-    spec.cwd = cwd;
-    spec.environment = environment;
-    spec.timeout_seconds = timeout;
-    spec.output_limit = output_limit;
-    spec.memory_limit_mib = memory;
-    spec.pid_limit = pids;
-    spec.stdin = stdin;
-    spec.validate()?;
-    #[cfg(feature = "ssh")]
-    {
-        match action {
-            TaskAction::Run => {
-                let output = crate::task::ssh::run_task(&connection, &spec)?;
-                emit_task_output(&output)?;
-                Ok(output.status.clamp(0, 255))
-            }
-            TaskAction::Start => {
-                println!("{}", crate::task::ssh::start_task(&connection, &spec)?);
-                Ok(0)
-            }
-        }
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        let _ = (connection, spec, action);
-        Err(feature_required("ssh"))
-    }
-}
-
-#[derive(Clone, Copy)]
-enum IdTaskAction {
-    Wait,
-    Status,
-    Cancel,
-}
-
-fn id_task_command(cursor: &mut Cursor, action: IdTaskAction) -> Result<i32> {
-    let mut connection = ConnectionBuilder::new();
-    let mut id = None;
-    let mut output_limit = 64 * 1024 * 1024;
-    while let Some(flag) = cursor.flag()? {
-        if connection.option(&flag, cursor)? {
-            continue;
-        }
-        match flag.as_str() {
-            "--task-id" => id = Some(cursor.text(&flag)?),
-            "--output-limit-kib" => {
-                output_limit = number::<u64>(cursor.text(&flag)?, &flag)?
-                    .checked_mul(1024)
-                    .and_then(|v| usize::try_from(v).ok())
-                    .ok_or_else(|| Error::new(ErrorCode::Configuration, "output limit overflow"))?
-            }
-            _ => return Err(unknown(flag)),
-        }
-    }
-    let connection = connection.build()?;
-    let id = required(id, "--task-id")?;
-    #[cfg(feature = "ssh")]
-    {
-        match action {
-            IdTaskAction::Wait => {
-                let output = crate::task::ssh::wait_task(&connection, &id, output_limit)?;
-                emit_task_output(&output)?;
-                Ok(output.status.clamp(0, 255))
-            }
-            IdTaskAction::Status => {
-                println!("{}", crate::task::ssh::task_status(&connection, &id)?);
-                Ok(0)
-            }
-            IdTaskAction::Cancel => {
-                println!("{}", crate::task::ssh::task_cancel(&connection, &id)?);
-                Ok(0)
-            }
-        }
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        let _ = (connection, id, action, output_limit);
-        Err(feature_required("ssh"))
-    }
-}
-
-fn poweroff_command(cursor: &mut Cursor) -> Result<i32> {
-    let mut connection = ConnectionBuilder::new();
-    while let Some(flag) = cursor.flag()? {
-        if !connection.option(&flag, cursor)? {
-            return Err(unknown(flag));
-        }
-    }
-    let connection = connection.build()?;
-    if connection.user != "root" {
-        return Err(Error::new(
-            ErrorCode::Configuration,
-            "poweroff requires the explicit owner channel: --user root",
-        ));
-    }
-    #[cfg(feature = "ssh")]
-    {
-        let spec = TaskSpec::new(vec!["sh".into(), "-c".into(), "sync; poweroff".into()])?;
-        crate::task::ssh::start_task(&connection, &spec)?;
-        println!("guest poweroff requested");
-        Ok(0)
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        let _ = connection;
-        Err(feature_required("ssh"))
-    }
-}
-
-fn health_command(cursor: &mut Cursor) -> Result<i32> {
-    let mut connection = ConnectionBuilder::new();
-    while let Some(flag) = cursor.flag()? {
-        if !connection.option(&flag, cursor)? {
-            return Err(unknown(flag));
-        }
-    }
-    let connection = connection.build()?;
-    #[cfg(feature = "ssh")]
-    {
-        println!("{}", crate::task::ssh::health(&connection)?);
-        Ok(0)
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        let _ = connection;
-        Err(feature_required("ssh"))
-    }
-}
-
-#[derive(Clone, Copy)]
-enum TransferAction {
-    Import,
-    Export,
-}
-
-fn transfer_command(cursor: &mut Cursor, action: TransferAction) -> Result<i32> {
-    let mut connection = ConnectionBuilder::new();
-    let mut path = None;
-    while let Some(flag) = cursor.flag()? {
-        if connection.option(&flag, cursor)? {
-            continue;
-        }
-        match (flag.as_str(), action) {
-            ("--source", TransferAction::Import) | ("--destination", TransferAction::Export) => {
-                path = Some(cursor.path(&flag)?)
-            }
-            _ => return Err(unknown(flag)),
-        }
-    }
-    let connection = connection.build()?;
-    let path = required(
-        path,
-        match action {
-            TransferAction::Import => "--source",
-            TransferAction::Export => "--destination",
-        },
-    )?;
-    #[cfg(feature = "ssh")]
-    {
-        let summary = match action {
-            TransferAction::Import => {
-                crate::task::ssh::import_workspace(&connection, &path, TransferLimits::default())?
-            }
-            TransferAction::Export => {
-                crate::task::ssh::export_workspace(&connection, &path, TransferLimits::default())?
-            }
-        };
-        println!(
-            "entries={}\nfiles={}\nbytes={}",
-            summary.entries, summary.files, summary.bytes
-        );
-        Ok(0)
-    }
-    #[cfg(not(feature = "ssh"))]
-    {
-        let _ = (connection, path, action);
-        Err(feature_required("ssh"))
-    }
-}
-
-#[cfg(feature = "ssh")]
-fn emit_task_output(output: &TaskOutput) -> Result<()> {
-    std::io::stdout()
-        .write_all(&output.stdout)
-        .and_then(|_| std::io::stdout().flush())
-        .map_err(|e| Error::io("write task stdout", e))?;
-    std::io::stderr()
-        .write_all(&output.stderr)
-        .and_then(|_| std::io::stderr().flush())
-        .map_err(|e| Error::io("write task stderr", e))?;
-    if output.stdout_truncated {
-        eprintln!("agent-vm: stdout was truncated at its configured limit");
-    }
-    if output.stderr_truncated {
-        eprintln!("agent-vm: stderr was truncated at its configured limit");
-    }
-    if output.timed_out {
-        eprintln!("agent-vm: task exceeded its timeout and its process group was terminated");
-    }
-    Ok(())
-}
-
-fn read_bounded(path: &PathBuf, limit: u64) -> Result<Vec<u8>> {
-    let mut output = Vec::new();
-    if path.as_os_str() == "-" {
-        std::io::stdin()
-            .take(limit + 1)
-            .read_to_end(&mut output)
-            .map_err(|e| Error::io("read task stdin", e))?;
-    } else {
-        let file = std::fs::File::open(path).map_err(|e| Error::io("open task stdin file", e))?;
-        file.take(limit + 1)
-            .read_to_end(&mut output)
-            .map_err(|e| Error::io("read task stdin file", e))?;
-    }
-    if output.len() as u64 > limit {
-        return Err(Error::new(
-            ErrorCode::Configuration,
-            "task stdin exceeds 64 MiB",
-        ));
-    }
-    Ok(output)
-}
-
 struct Cursor {
     values: Vec<OsString>,
     position: usize,
+    config_file: Option<PathBuf>,
 }
+
 impl Cursor {
     fn new(values: Vec<OsString>) -> Self {
         Self {
             values,
             position: 0,
+            config_file: None,
         }
     }
+
     fn next(&mut self) -> Option<OsString> {
         let value = self.values.get(self.position).cloned();
         if value.is_some() {
@@ -662,6 +543,15 @@ impl Cursor {
         }
         value
     }
+
+    fn take_config(&mut self) -> Result<()> {
+        if self.position == 0 && self.values.first().is_some_and(|value| value == "--config") {
+            self.position += 1;
+            self.config_file = Some(self.path("--config")?);
+        }
+        Ok(())
+    }
+
     fn flag(&mut self) -> Result<Option<String>> {
         self.next()
             .map(|value| {
@@ -671,11 +561,13 @@ impl Cursor {
             })
             .transpose()
     }
+
     fn path(&mut self, flag: &str) -> Result<PathBuf> {
         self.next()
             .map(PathBuf::from)
             .ok_or_else(|| Error::new(ErrorCode::Usage, format!("{} requires a path", flag)))
     }
+
     fn text(&mut self, flag: &str) -> Result<String> {
         self.next()
             .ok_or_else(|| Error::new(ErrorCode::Usage, format!("{} requires a value", flag)))?
@@ -687,18 +579,6 @@ impl Cursor {
                 )
             })
     }
-    fn remaining_utf8(&mut self) -> Result<Vec<String>> {
-        let mut values = Vec::new();
-        while let Some(value) = self.next() {
-            values.push(value.into_string().map_err(|_| {
-                Error::new(
-                    ErrorCode::Usage,
-                    "remote command arguments must be valid Unicode",
-                )
-            })?);
-        }
-        Ok(values)
-    }
 }
 
 fn number<T: std::str::FromStr>(value: String, flag: &str) -> Result<T> {
@@ -709,22 +589,117 @@ fn number<T: std::str::FromStr>(value: String, flag: &str) -> Result<T> {
         )
     })
 }
+
 fn required<T>(value: Option<T>, flag: &str) -> Result<T> {
     value.ok_or_else(|| Error::new(ErrorCode::Usage, format!("{} is required", flag)))
 }
+
 fn unknown(flag: String) -> Error {
     Error::new(
         ErrorCode::Usage,
         format!("unknown option '{}'; use --help", flag),
     )
 }
-#[cfg(not(feature = "ssh"))]
-fn feature_required(feature: &str) -> Error {
-    Error::new(
-        ErrorCode::Unsupported,
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config_text(image: &str, disk: &str) -> String {
         format!(
-            "this binary lacks the '{}' feature; use a full static build",
-            feature
-        ),
-    )
+            "[vm]\ncpus=2\nmemory_mib=2048\ndisk_size_gib=8\n[paths]\nimage={}\ndisk={}\n",
+            image, disk
+        )
+    }
+
+    fn base_config(settings: &Settings) -> RunConfig {
+        let mut config = RunConfig {
+            hardware: settings.hardware,
+            settings_file: Some(settings.path.clone()),
+            ..RunConfig::default()
+        };
+        if let Some(image) = settings.image.clone() {
+            config.image = image;
+        }
+        if let Some(disk) = settings.disk.clone() {
+            config.set_disk(disk);
+        }
+        config
+    }
+
+    #[test]
+    fn launch_decision_prefers_disk_and_derives_missing_path() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-launch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let config_path = directory.join("agent-vm.ini");
+        std::fs::write(&config_path, config_text("linux.img", "")).unwrap();
+        let image = directory.join("linux.img");
+        std::fs::write(&image, b"template").unwrap();
+        let settings = Settings::load(&config_path, false).unwrap();
+        let config = resolve_run_config(base_config(&settings), settings).unwrap();
+        assert_eq!(config.disk, directory.join("disk/linux.work.img"));
+        std::fs::create_dir_all(config.disk.parent().unwrap()).unwrap();
+        std::fs::write(&config.disk, b"disk").unwrap();
+        std::fs::write(
+            &config_path,
+            config_text("missing.img", "disk/linux.work.img"),
+        )
+        .unwrap();
+        let settings = Settings::load(&config_path, false).unwrap();
+        let config = resolve_run_config(base_config(&settings), settings).unwrap();
+        assert!(config.disk.ends_with("disk/linux.work.img"));
+        assert!(!config.image.exists());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn empty_or_missing_disk_without_image_is_refused() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-refuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(&path, "# empty\n").unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        assert!(resolve_run_config(base_config(&settings), settings).is_err());
+        std::fs::write(&path, config_text("missing.img", "new.img")).unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        assert!(resolve_run_config(base_config(&settings), settings).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn command_line_hardware_overrides_config() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-override-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            "[vm]\ncpus=8\nmemory_mib=8192\ndisk_size_gib=32\n[paths]\ndisk=vm.img\n",
+        )
+        .unwrap();
+        std::fs::write(directory.join("vm.img"), b"disk").unwrap();
+        let loaded = Settings::load(&path, false).unwrap();
+        assert!(
+            loaded.disk.is_some(),
+            "config parser lost disk path: {loaded:?}"
+        );
+        let mut cursor = Cursor::new(vec![
+            "--config".into(),
+            path.into_os_string(),
+            "--cpus".into(),
+            "4".into(),
+            "--memory-mib".into(),
+            "4096".into(),
+        ]);
+        let config = run_options(&mut cursor).unwrap();
+        assert_eq!(config.hardware.cpus, 4);
+        assert_eq!(config.hardware.memory_mib, 4096);
+        assert_eq!(config.hardware.disk_size_gib, 32);
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }

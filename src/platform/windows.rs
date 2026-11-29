@@ -13,6 +13,7 @@ unsafe extern "system" {
         free: *mut u64,
     ) -> i32;
     fn GetCompressedFileSizeW(path: *const u16, high: *mut u32) -> u32;
+    fn MoveFileExW(existing: *const u16, destination: *const u16, flags: u32) -> i32;
     fn DeviceIoControl(
         file: *mut core::ffi::c_void,
         code: u32,
@@ -59,6 +60,21 @@ fn wide(path: &Path) -> Result<Vec<u16>> {
     }
     value.push(0);
     Ok(value)
+}
+
+pub fn replace_file(source: &Path, destination: &Path) -> Result<()> {
+    let source = wide(source)?;
+    let destination = wide(destination)?;
+    // MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH; available on Win7.
+    let result = unsafe { MoveFileExW(source.as_ptr(), destination.as_ptr(), 0x1 | 0x8) };
+    if result == 0 {
+        Err(Error::io(
+            "atomically replace file",
+            std::io::Error::last_os_error(),
+        ))
+    } else {
+        Ok(())
+    }
 }
 
 pub fn allocated_size(path: &Path) -> Result<u64> {
