@@ -38,7 +38,12 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 
 ## 预置规模
 
-清单 228 条。实测：`apk add --simulate` 解析为 1273 个包 / 4578 MiB（4.47 GiB），真实安装后 rootfs 占用 4.7 GiB、86,136 个文件；启用离线缓存时另有 1.7 GiB 的 `.apk` 与索引。因此在 qemu-user chroot 里 provisioning 约 958 秒。包含 C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2——服务只安装不 `enable`，开机不启动，不增加常驻进程。
+清单 244 条（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败）。
+实测规模（同一构建流水线的当前值，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **1325 个包 / 5103.7 MiB**；
+provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库后 rootfs 为 **11 GB、111,798 个文件**
+（其中 `/opt/agent-apk-cache` 1.9 GB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、x86_64 glibc sysroot 68 MB、
+x86_64 musl sysroot 48 MB、预置 Rust（stable + 钉住的 nightly，含 `rust-src` 与目标 std）2.0 GB。
+最终 16 GiB 模板文件实际占用 **11 GB**（raw 稀疏文件，只按写入量占盘）。清单覆盖 C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2——服务只安装不 `enable`，开机不启动，不增加常驻进程。
 
 生态兼容层同样预置：`gcompat`（glibc 预编译二进制）、`podman` 全家桶（可离线 `podman load`）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu`（跨架构模拟）。rootless 容器所需的 `subuid`/`subgid` 由 provision 写入 `agent` 账户。
 

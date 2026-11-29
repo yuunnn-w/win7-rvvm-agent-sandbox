@@ -35,7 +35,7 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 
 ## 4. Alpine 模板
 
-部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（243 条，解析后的包数与实际占用见 `docs/VERIFICATION.md`），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、调试与性能分析（gdb、lldb、valgrind、bpftrace、strace、perf）、静态分析与文档（cppcheck、bear、doxygen）、Rust（含 rustfmt/clippy/rust-analyzer/rustup）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy/pandas）、Node/npm/typescript/pnpm、Ruby、PHP 8.4、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。实测：解析为 1273 包 / 4578 MiB，provisioning 后 rootfs 占用 4.7 GiB、86,136 文件；默认模板与默认工作盘因此提高到 16 GiB（raw 稀疏文件，实际只按写入量占盘，实测模板占 6.4 GiB）。
+部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（244 条，解析后的包数与实际占用见 `docs/VERIFICATION.md`），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、调试与性能分析（gdb、lldb、valgrind、bpftrace、strace、perf）、静态分析与文档（cppcheck、bear、doxygen）、Rust（含 rustfmt/clippy/rust-analyzer/rustup）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy/pandas）、Node/npm/typescript/pnpm、Ruby、PHP 8.4、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。实测：解析为 **1325 包 / 5103.7 MiB**，provisioning 后 rootfs 占 **11 GB**、111,798 个文件（含 1.9 GB 离线修复缓存），再加上 chroot/sysroot/预置 Rust 后 16 GiB 模板文件实际占 **11 GB**——默认模板与默认工作盘因此是 16 GiB（raw 稀疏文件，实际只按写入量占盘），启动门禁要求容量不小于文件系统已用空间的 120%。
 
 生态兼容层同样一次性预置，且不新增常驻进程：`gcompat` 运行预编译 glibc 二进制；`podman`/`buildah`/`skopeo`/`crun`/`passt` 可 `podman load` 离线镜像 tar；`debootstrap`+`dpkg` 在来宾里构建 Debian chroot（glibc/apt 生态）；`qemu` 提供跨架构模拟。rootless 容器所需的 `subuid`/`subgid` 区间由 provision 写入 `agent` 账户。
 
