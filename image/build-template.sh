@@ -50,7 +50,7 @@ if [ -d "$STAGE/opt/debian-mingw/usr/bin" ]; then
         ln -sf chroot-tool "$STAGE/usr/local/bin/x86_64-w64-mingw32-$tool"
     done
     # The chroot sees host files at the same absolute paths (agent-chroot-prepare).
-    for path in /tmp /home /root; do
+    for path in /tmp /var/tmp /root /home /opt; do
         mkdir -p "$STAGE/opt/debian-mingw$path"
         CHROOT_BINDS="$CHROOT_BINDS$path /opt/debian-mingw$path none bind,nofail 0 0
 "

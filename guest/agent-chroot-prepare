@@ -18,7 +18,9 @@ bind_one() {
     mountpoint -q "$guest" || mount --bind "$host" "$guest"
 }
 
-for path in /tmp /var/tmp /root /home; do
+# /opt matters as much as the working directories: rustc hands the linker absolute
+# paths under /opt/rustup, and a driver inside the chroot cannot see them otherwise.
+for path in /tmp /var/tmp /root /home /opt; do
     bind_one "$path"
 done
 # A project directory outside those paths is reached by building from inside it.

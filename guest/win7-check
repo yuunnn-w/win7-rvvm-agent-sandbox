@@ -7,7 +7,7 @@
 # 用法：win7-check a.exe [b.exe ...]
 set -eu
 OBJDUMP=
-for candidate in /opt/debian-mingw/usr/bin/x86_64-w64-mingw32-objdump llvm-objdump objdump; do
+for candidate in x86_64-w64-mingw32-objdump llvm-objdump objdump; do
     if command -v "$candidate" >/dev/null 2>&1; then
         OBJDUMP=$candidate
         break
