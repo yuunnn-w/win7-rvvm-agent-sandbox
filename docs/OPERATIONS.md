@@ -92,7 +92,7 @@ python3 -m http.server 8831 --bind 127.0.0.1
 
 ## 6. 控制台
 
-`--console file` 把启动和代理诊断写入 `logs/serial.log`。`--console stdio` 用于前台安装和救援。`--console stdio` 把串口接到当前终端，从固件开始就生效：U-Boot 的 autoboot 会被任何输入打断，之后输入的文本会按 **U-Boot 命令**解析，而不是来宾 shell。用 stdin 管道做自动化时要先等 Linux 启动（串口出现 `~ #`），或者改用 `--console file` 观察日志、用 SSH 执行命令。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
+`--console file` 把启动和代理诊断写入 `logs/serial.log`。`--console stdio` 用于前台安装和救援。`--console stdio` 只把串口**输出**接到当前终端（固件、内核、OpenRC 与来宾内核日志），用于前台安装和看启动现场；它不接收输入，因此不能用管道向来宾 shell 喂命令。需要来宾 shell 时用无参数启动或 `agent-vm.exe`（附加原生 SSH 控制台）。固件阶段的 U-Boot 提示符会消耗输入，所以别在启动早期向 stdio 写东西。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
 
 ## 7. 磁盘
 
