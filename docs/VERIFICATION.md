@@ -24,7 +24,7 @@
 | `/opt/sysroot-x86_64-linux-musl`（Rust musl 链接驱动） | 48 MB |
 | `/opt/rustup`（stable 1.100.1 + nightly-2026-11-28） | 2.0 GB（1,293,247,129 + 741,548,758 字节） |
 | 模板文件 | 16 GiB 逻辑 / **11 GB 实占**；`guest_fs_used_bytes=11,084,091,392`，120% 门禁 = 13,300,909,671 < 16 GiB ✓ |
-| 最新一次构建的模板 | SHA-256 `629306da0e3054e830f6cb6f463ff886fa48f268c0c441bc229d489de2bc823a` |
+| 交付模板（本轮验收所用） | SHA-256 `0b7a4e5ab4d080be2fd4e6aafd749cb05f502c760de798e1978b2758421b4f29`，由 HEAD `0b1c0fa` 的 `image/` 流程构建 |
 
 预置的 Rust 记录在镜像的 `/etc/agent-rust-toolchains.txt`：stable 带 `riscv64gc-unknown-linux-musl`、`x86_64-pc-windows-gnu`、`x86_64-unknown-linux-musl`、`x86_64-unknown-linux-gnu` 的目标 std；nightly 带 `rust-src`（`-Z build-std`）。
 
