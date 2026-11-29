@@ -23,7 +23,7 @@ die() { echo "build-x86-linux-sysroot: $*" >&2; exit 1; }
 
 # version_from_index INDEX PACKAGE
 version_from_index() {
-    sed -n "/^P:$2\$/,^\$/{s/^V://p;}" "$1" 2>/dev/null | head -1
+    awk -v pkg="$2" '$0 == "P:" pkg { f = 1; next } f && /^V:/ { print substr($0, 3); exit }' "$1"
 }
 
 # cxx_flags SYSROOT TRIPLE — 找出解出来的 libstdc++ 头目录，写进包装命令
