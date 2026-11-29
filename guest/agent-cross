@@ -11,10 +11,16 @@ chroot "$CHROOT" test -x /usr/bin/x86_64-w64-mingw32-gcc || {
     exit 1
 }
 agent-chroot-prepare "$CHROOT"
-release=$CHROOT/etc/debian_release
-[ -f "$release" ] || release=$CHROOT/etc/deb.debian.org
-printf 'cross toolchain chroot (%s)\nhost paths are visible; exit returns to the guest\n' \
-    "$(cat "$release" 2>/dev/null || echo unknown)"
+# The marker file inside a Debian base is /etc/os-release; the previous candidates never
+# existed, which is why this printed "(unknown)".
+version=$(
+    if [ -r "$CHROOT/etc/os-release" ]; then
+        . "$CHROOT/etc/os-release" 2>/dev/null || true
+        printf '%s' "${PRETTY_NAME:-}"
+    fi
+)
+[ -n "$version" ] || version="unknown"
+printf 'cross toolchain chroot (%s)\nhost paths are visible; exit returns to the guest\n' "$version"
 # Same reason as chroot-tool: the working directory has no name inside the new root
 # until we enter it by path.
 exec chroot "$CHROOT" /bin/sh -c 'cd "$1" 2>/dev/null || cd /; exec /bin/bash -l' agent-cross "$PWD"

@@ -54,6 +54,20 @@
 这是测试脚手架互相打断，不是启动路径的缺陷（`start` 会把子进程 stderr 落到 `<instance>.start.log`
 并在错误里给出退出码含义，见 `docs/VERIFICATION.md`）。
 
+## 测量空间回收之前：先看宿主目录有没有 NTFS 压缩
+
+如果工作盘所在的目录带**目录级压缩**（Windows 资源管理器里文件夹属性上的"压缩内容以节省磁盘空间"，
+或 `fsutil`/`Get-Item .).Attributes` 显示 `Compressed`），那么放进去的 `.img` 会是**压缩文件而不是稀疏文件**：
+
+- `inspect` 的 `allocated_bytes`（来自 `GetCompressedFileSizeW`）会明显小于文件系统里真正在用的字节数——
+  实测一个 `guest_fs_used_bytes=11.1 GB` 的 16 GiB 盘在这里只报 6.5 GB；
+- 在压缩文件里写 1 GiB 零，`allocated_bytes` 几乎不变（零跑压缩后不占空间），删掉它也看不出回收；
+- 于是 `discard`/`fstrim` 的效果**在这种目录里不可测**，不是产品问题。
+
+要测空间回收，把模板与工作盘放在**未压缩**的目录里（用 `compact /u /s:DIR` 清掉，或换一个目录，
+复制时用 `cp --sparse=always` 保持稀疏）。判断方法：`Get-Item` 的属性里没有 `Compressed`，
+且 `du -k` 与 `inspect` 的 `allocated_bytes` 一致地随写入增长、随删除回落。
+
 ## 磁盘
 
 `inspect` 区分逻辑容量和实际分配。根文件系统挂载时带 `discard`（内核命令行 `rootflags=discard`），所以来宾里删除文件会把空洞立刻归还宿主，`allocated_bytes` 随即下降。批量清理后想做一次彻底回收，用来宾里的 `agent-fstrim`（一次性命令，没有定时任务）。异常关机后先检查 ext4 journal recovery，再用标准 SFTP 抢救文件；必要时停机恢复已校验备份。

@@ -24,7 +24,7 @@
 | `/opt/sysroot-x86_64-linux-musl`（Rust musl 链接驱动） | 48 MB |
 | `/opt/rustup`（stable 1.100.1 + nightly-2026-11-28） | 2.0 GB（1,293,247,129 + 741,548,758 字节） |
 | 模板文件 | 16 GiB 逻辑 / **11 GB 实占**；`guest_fs_used_bytes=11,084,091,392`，120% 门禁 = 13,300,909,671 < 16 GiB ✓ |
-| 交付模板（最终验收所用） | SHA-256 `bdf031f415c068a178d55ef93e597b8051cd36692162662dede5d9f0d09696e7`，由 HEAD `56a4bb6`（含关机路径两处修复）的 `image/` 流程构建；复制到 Windows 后两侧 `sha256sum -c` 一致。`cp --sparse=always` 经 9p 仍保留稀疏洞（16 GiB 逻辑 / 约 11 GB 分配）——早前"drvfs 不保留洞"的说法是错的 |
+| 交付模板（最终验收所用） | SHA-256 `bdf031f415c068a178d55ef93e597b8051cd36692162662dede5d9f0d09696e7`，由 HEAD `56a4bb6`（含关机路径两处修复）的 `image/` 流程构建；复制到 Windows 后两侧 `sha256sum -c` 一致（16 GiB 逻辑，字节完全相同）。注意这份 Windows 副本落在带目录级 NTFS 压缩的树里，因此它是压缩文件（`allocated_bytes≈6.5 GB`），不是稀疏文件——空间回收的测量在未压缩目录里做 |
 
 预置的 Rust 记录在镜像的 `/etc/agent-rust-toolchains.txt`：stable 带 `riscv64gc-unknown-linux-musl`、`x86_64-pc-windows-gnu`、`x86_64-unknown-linux-musl`、`x86_64-unknown-linux-gnu` 的目标 std；nightly 带 `rust-src`（`-Z build-std`）。
 
@@ -38,7 +38,7 @@
 
 `test-run/final-check.sh`（脚本在合并后位于 `test/`），完整输出 `out-final-check.log`：
 
-- `create --image agent-template.img --disk work-final/w.img` → 工作盘 16 GiB 逻辑 / **6.5 GB 分配**（NTFS 稀疏克隆）。
+- `create --image agent-template.img --disk work-final/w.img` → 工作盘 16 GiB 逻辑 / `allocated_bytes=6,978,662,400`。⚠️ 这个数**不是**稀疏占用：`D:\Code\Rust` 整棵树带目录级 NTFS 压缩，复制过去的模板与工作盘都是压缩文件（`Get-Item` 属性里有 `Compressed`），所以 6.5 GB 是压缩后的体积（同一张盘 `guest_fs_used_bytes=11,099,574,272`）。空间回收的测量因此换到未压缩目录里做，见"discard/fstrim 的正式测量"。
 - `start` → **21 秒**内 `agent-control: ready`；`ports` 显示 `tcp 0.0.0.0:22 0.0.0.0:22 published`；`health` 返回 `image_release=alpine-3.24.4`、`disk_free_bytes=6,061,391,872` 与来宾 `boot_id`。
 - 带内置公钥的 root SSH 成功：`SSH_USER=root KERNEL=6.18.65 RELEASE=alpine-3.24.4`。
 - 来宾内预置工具链（断网直接可用）：gcc/g++/gfortran **15.2.0**、clang **22.1.3**、rustc/cargo **1.100.1**（预置 rustup，而不是发行版的 1.96）、python **3.14.10**、node **v24.22.3**、openjdk **21.0.13.1**、maven **3.9.16**、podman **5.8.11**、debootstrap **1.0.142**。
