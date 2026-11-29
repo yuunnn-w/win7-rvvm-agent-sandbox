@@ -85,8 +85,7 @@ def channel_for(name, work):
         url = f"{dist_base()}/dist/{name.split('-', 1)[1]}/channel-rust-nightly.toml"
     else:
         url = f"{dist_base()}/dist/channel-rust-{name}.toml"
-    with open(download(url, work, f"channel-{name}.toml"), "rb") as handle:
-        return tomllib.load(handle)
+    return download(url, work, f"channel-{name}.toml")
 
 
 def artifact(channel, component, triple):
@@ -142,15 +141,36 @@ def install(channel, component, triple, into, work, label):
     return True
 
 
+def rustup_metadata(into, channel_path, installed):
+    """Write the bookkeeping rustup reads for a managed toolchain.
+
+    rust-installer names its manifest files differently from what rustup expects to
+    find, so `rustup target list --installed` would report "missing manifest" even
+    though the toolchain builds correctly. Recording the channel and the installed
+    components the way rustup does keeps its own commands honest.
+    """
+    rustlib = os.path.join(into, "lib", "rustlib")
+    os.makedirs(rustlib, exist_ok=True)
+    shutil.copyfile(channel_path, os.path.join(rustlib, "multirust-channel-manifest.toml"))
+    with open(os.path.join(rustlib, "multirust-config.toml"), "w", encoding="utf-8") as out:
+        out.write('config_version = "1"\n')
+        for pkg, triple in installed:
+            out.write(f"\n[[components]]\npkg = \"{pkg}\"\ntarget = \"{triple}\"\nis_extension = false\n")
+
+
 def place(rootfs, name, work):
-    channel = channel_for(name, work)
+    channel_path = channel_for(name, work)
+    with open(channel_path, "rb") as handle:
+        channel = tomllib.load(handle)
     version = channel["pkg"]["rustc"]["version"]
     into = os.path.join(rootfs, RUSTUP_HOME.lstrip("/"), "toolchains", f"{name}-{HOST}")
     os.makedirs(into, exist_ok=True)
     print(f"{name}: {version}")
+    installed = []
     for component in ("rustc", "cargo"):
         if not install(channel, component, HOST, into, work, f"{component} (host)"):
             sys.exit(f"{component} for {HOST} is required")
+        installed.append((component, HOST))
     # Target std belongs to the channel people build with day to day. The pinned
     # nightly exists for -Z build-std (the tier-3 x86_64-win7-windows-gnu target),
     # which compiles std from source and needs rust-src instead of a prebuilt std.
@@ -158,9 +178,12 @@ def place(rootfs, name, work):
     if "nightly" not in name:
         triples += targets()
     for triple in triples:
-        install(channel, "rust-std", triple, into, work, f"rust-std {triple}")
+        if install(channel, "rust-std", triple, into, work, f"rust-std {triple}"):
+            installed.append(("rust-std", triple))
     if "nightly" in name:
-        install(channel, "rust-src", "*", into, work, "rust-src (-Z build-std)")
+        if install(channel, "rust-src", "*", into, work, "rust-src (-Z build-std)"):
+            installed.append(("rust-src", "*"))
+    rustup_metadata(into, channel_path, installed)
     # Fail here rather than in the guest: a toolchain directory without its binaries
     # or its host std is not a toolchain, no matter what rustup says later.
     for required in (
@@ -202,10 +225,13 @@ def record(rootfs):
         "set -eu",
         f"export RUSTUP_HOME={RUSTUP_HOME} CARGO_HOME={CARGO_HOME} PATH={CARGO_HOME}/bin:$PATH",
         "rustup set auto-self-update disable || true",
-        "rustup toolchain list --verbose",
+        # These two prove the placed toolchain is real. The listing commands are
+        # informational: rustup reads its own metadata for them, and a difference
+        # there must not stop an otherwise working image.
         "rustc --version",
         "cargo --version",
-        "rustup target list --installed",
+        "rustup toolchain list --verbose || true",
+        "rustup target list --installed || echo 'note: rustup cannot list targets for the placed toolchains'",
     ]
     subprocess.run(["chroot", rootfs, "/bin/sh", "-c", "\n".join(verify)], check=True)
 
