@@ -24,25 +24,28 @@
 | `/opt/sysroot-x86_64-linux-musl`（Rust musl 链接驱动） | 48 MB |
 | `/opt/rustup`（stable 1.100.1 + nightly-2026-11-28） | 2.0 GB（1,293,247,129 + 741,548,758 字节） |
 | 模板文件 | 16 GiB 逻辑 / **11 GB 实占**；`guest_fs_used_bytes=11,084,091,392`，120% 门禁 = 13,300,909,671 < 16 GiB ✓ |
-| 交付模板（本轮验收所用） | SHA-256 `0b7a4e5ab4d080be2fd4e6aafd749cb05f502c760de798e1978b2758421b4f29`，由 HEAD `0b1c0fa` 的 `image/` 流程构建 |
+| 交付模板（最终验收所用） | SHA-256 `bdf031f415c068a178d55ef93e597b8051cd36692162662dede5d9f0d09696e7`，由 HEAD `56a4bb6`（含关机路径两处修复）的 `image/` 流程构建；复制到 Windows 后两侧 `sha256sum -c` 一致。`cp --sparse=always` 经 9p 仍保留稀疏洞（16 GiB 逻辑 / 约 11 GB 分配）——早前"drvfs 不保留洞"的说法是错的 |
 
 预置的 Rust 记录在镜像的 `/etc/agent-rust-toolchains.txt`：stable 带 `riscv64gc-unknown-linux-musl`、`x86_64-pc-windows-gnu`、`x86_64-unknown-linux-musl`、`x86_64-unknown-linux-gnu` 的目标 std；nightly 带 `rust-src`（`-Z build-std`）。
 
 ### Win7 PE（交付物）
 
-`agent-vm.exe` 5,536,768 字节，SHA-256 `c075f62581275f4527103264e9929f04d14342d9a43e3b31a8d63fc17585e1e7`；PE32+，subsystem=console，`MajorOSystemVersion 6.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`；禁用 API（`WaitOnAddress`、`WakeByAddress*`、`ProcessPrng`、`GetSystemTimePreciseAsFileTime`、`GetTempPath2W`、`SetProcessDpiAwarenessContext`、`CreatePseudoConsole`、`SetThreadDescription`）命中 0。CI 的 `win7-pe` 作业与 Wine win7 冒烟门禁同样通过。
+最终验收用的 `agent-vm.exe` 5,539,328 字节，SHA-256 `789eebf348b577c19d6a48915fc4ed5659205ea0f1d8a334bed32adef8591511`（HEAD `56a4bb6`）；PE32+，subsystem=console，`MajorOSystemVersion 6.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`；禁用 API（`WaitOnAddress`、`WakeByAddress*`、`ProcessPrng`、`GetSystemTimePreciseAsFileTime`、`GetTempPath2W`、`SetProcessDpiAwarenessContext`、`CreatePseudoConsole`、`SetThreadDescription`）命中 0。CI 的 `win7-pe` 作业与 Wine win7 冒烟门禁同样通过。
 
-同一份源码在两个不同提交上构建出的 PE 字节完全相同（`c075f625…`），这是构建可复现的正面证据；跨机器（CI 与本地）不承诺字节一致，见"尚未验证"。
+同一份源码在相邻两个提交上构建出的 PE 字节完全相同（上一轮是 `c075f625…`，本轮换成 `60588a5e…` 后也再次逐字节一致），这是构建可复现的正面证据；跨机器（CI 与本地）不承诺字节一致，见"尚未验证"。
 
-### Windows 端到端（新镜像，真实 RVVM 来宾）
+### Windows 端到端（最终交付物：模板 `bdf031f4…` + PE `789eebf3…`）
 
-- `create --image agent-template.img --disk work-final/w.img`：17 秒，工作盘 NTFS 实占 11 GB（模板 16 GiB 逻辑）。
-- `start` → 就绪 **12 秒**；`health` 返回 `image_release=alpine-3.24.4`、`disk_free_bytes≈6.08 GB`。
-- 根挂载确认带 discard：`/dev/nvme0n1p1 on / type ext4 (rw,relatime,discard)`。
-- `ports`：`tcp 0.0.0.0:22 0.0.0.0:22 published`；来宾起 `python3 -m http.server 8831` 后 `tcp 127.0.0.1:8831 … published`，宿主 `curl` 返回 **200**。
-- 带内置公钥的 root SSH 成功（`KERNEL=6.18.65`、`RELEASE=alpine-3.24.4`）。
-- 来宾内预置工具链：gcc/g++/gfortran 15.2.0、clang 22.1.3、python 3.14.10、node v24.22.3、openjdk 21.0.13.1、maven 3.9.16、podman 5.8.11、debootstrap 1.0.142；C 编译运行 `c-ok`，Go `go-ok`。
-- `stop`：**rc=0，220 秒**（串口 `The system is going down NOW! → Sent SIGTERM → Requesting system poweroff → reboot: Power down`；`/opt/debian-mingw/*` 的 bind 挂载在关机时正常卸载）。
+`test-run/final-check.sh`（脚本在合并后位于 `test/`），完整输出 `out-final-check.log`：
+
+- `create --image agent-template.img --disk work-final/w.img` → 工作盘 16 GiB 逻辑 / **6.5 GB 分配**（NTFS 稀疏克隆）。
+- `start` → **21 秒**内 `agent-control: ready`；`ports` 显示 `tcp 0.0.0.0:22 0.0.0.0:22 published`；`health` 返回 `image_release=alpine-3.24.4`、`disk_free_bytes=6,061,391,872` 与来宾 `boot_id`。
+- 带内置公钥的 root SSH 成功：`SSH_USER=root KERNEL=6.18.65 RELEASE=alpine-3.24.4`。
+- 来宾内预置工具链（断网直接可用）：gcc/g++/gfortran **15.2.0**、clang **22.1.3**、rustc/cargo **1.100.1**（预置 rustup，而不是发行版的 1.96）、python **3.14.10**、node **v24.22.3**、openjdk **21.0.13.1**、maven **3.9.16**、podman **5.8.11**、debootstrap **1.0.142**。
+- 来宾内编译运行：C `c-ok`、Go `go-ok`。
+- 来宾里 `python3 -m http.server 8831`（绑定 127.0.0.1）→ 宿主 `curl` 得到 **200**；`ports` 同时列出 `tcp 127.0.0.1:8831 127.0.0.1:8831 published` 与 22。
+- `stop`：**rc=0、7 秒**，串口依次 `The system is going down NOW! → Sent SIGTERM → Sent SIGKILL → Requesting system poweroff → r8169 eth0: Link is Down → reboot: Power down`；按工作集统计**没有残留 VM 进程**。修复前同一件事是 600 秒超时（rc=6）+ 一个占满一核且杀不掉的进程，两处根因见上文。
+
 
 ### 来宾内的交叉编译（真实模拟硬件，6 vCPU / 6 GiB）
 
