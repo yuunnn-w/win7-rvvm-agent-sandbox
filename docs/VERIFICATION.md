@@ -73,7 +73,7 @@
 
 ### 环境限制（不是产品缺陷）
 
-- 这台 WSL2 使用 **mirrored 网络模式**：宿主绑定 22 这类特权端口会被拒（`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`），因此 Linux 宿主上看不到端口发布。已写进 `docs/TROUBLESHOOTING.md`（<1024 需要特权或 `CAP_NET_BIND_SERVICE`）。Windows 侧一切正常。
+- 这台 WSL2 使用 **mirrored 网络模式**。在这上面 `agent-vm-linux` 发布来宾的 22 时始终被拒：`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`——进程 uid 0、`CapEff=000001ffffffffff`、AppArmor 关闭，同时旧模板也一样失败，因此这不是本轮引入的回归，也没有继续在 WSL 上追。**同一份模板与同一个 PE 在 Windows 上发布、SSH、关机全部正常**，所以网络面的结论都以 Windows 为准。普通 Linux 宿主上要注意的仍然是同一条：绑定 <1024 的端口需要 root 或 `CAP_NET_BIND_SERVICE`。
 - 完整构建链在 WSL 里跑（内核/RVVM/provisioning/chroot/sysroot/Rust 预置/模板），网络验证与关机在 Windows 上跑。
 
 

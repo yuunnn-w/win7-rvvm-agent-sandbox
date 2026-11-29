@@ -35,7 +35,7 @@
 两种常见情况：
 
 - **宿主端口 <1024 需要特权**：Linux/macOS 上绑定 22/80/443 这类端口需要 root 或 `CAP_NET_BIND_SERVICE`，否则日志里是 `cannot bind host 22: Permission denied`。用管理员权限运行，或把来宾服务改到高端口。
-- **WSL2 的 mirrored 网络模式**：WSL 与 Windows 共享端口空间，Windows 侧保留的端口在 WSL 里也会绑不上（表现为同一个 Permission denied）。改用默认的 NAT 模式，或在 Windows 上跑程序。
+- **WSL2 的 mirrored 网络模式**：端口空间与 Windows 共享，实测在其中绑定 22 会被拒（`Permission denied`，进程是 root、能力完整）。这不是产品缺陷；改用默认的 NAT 模式（`/wsl.conf` 里不设 `networkingMode=mirrored`），或直接在 Windows 上运行。
 
 ## 磁盘
 
