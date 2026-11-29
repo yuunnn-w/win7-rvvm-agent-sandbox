@@ -277,3 +277,11 @@ qemu-x86_64
 qemu-system-x86_64
 qemu-aarch64
 qemu-ppc
+
+# 明确不装（不是遗漏，理由见 docs/adr/0005-cross-compile-topology.md）：
+# - dtc、u-boot：设备树与 U-Boot 板级工具属于嵌入式/裸机开发，本机没有这个需求；
+#   来宾的固件由 RVVM 自带，装 Alpine 的 u-boot 包不会改变启动路径。
+# - 32 位 Windows 交叉链（i686 mingw）：两套 runtime 各约 200 MB，没有 32 位需求。
+#   需要时 MINGW_I686=1 重建 chroot（image/build-mingw-chroot.sh），不需要改这里。
+# - gcc-arm-none-eabi + newlib：实测约 900 MB，同为嵌入式工具链。
+# 任何新增包都必须先过 image/check-packages.py，避免清单里出现解析不到的包名。
