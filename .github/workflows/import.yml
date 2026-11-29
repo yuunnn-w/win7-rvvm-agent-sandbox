@@ -1,8 +1,11 @@
 # One-shot, authenticated bootstrap for a source bundle. It runs only when an
-# explicitly supplied bootstrap-manifest changes; normal development never uses it.
+# explicitly supplied bootstrap-manifest changes on main; normal development never
+# uses it. The branches filter is required: path filters are not evaluated for tag
+# pushes, so a tag push would otherwise run this job with no manifest to read.
 name: bootstrap-import
 on:
   push:
+    branches: [main]
     paths: [bootstrap-manifest]
 
 permissions:
