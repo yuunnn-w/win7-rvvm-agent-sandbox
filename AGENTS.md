@@ -86,4 +86,6 @@ cargo build --all-features
 - 上游 RVVM 当前静态库目标的对象依赖不完整，`build-rvvm.sh` 同时生成动态目标的对象清单并检查 `elf_load` 已归档。不要退回会漏掉 `bin_objcopy` 的静态-only 命令。
 - 项目业务无 crates.io 或 C 密码库依赖。新增依赖前先确认标准库／RVVM 能否完成。
 - `unsafe` 留在 `engine` 和 `platform`，并写 SAFETY 注释。
+- 来宾是 musl：chroot/sysroot 里的可执行文件不能从来宾侧直接 exec，也不能用它们的绝对路径判断"是否存在"（那些路径是 chroot 内部的符号链接）。一律通过 `guest/chroot-tool` 包装——它还必须在 chroot 内按路径重新进入工作目录，否则相对参数全部失败。同理，rustup 的 shim 在构建机上也是悬空的（指向来宾里的 `/usr/bin/rustup-init`），判断用 `lexists`。
+- 下载一律按校验和取信，镜像地址只是参数：`AGENT_LINUX_MIRROR`、`AGENT_ALPINE_X86_MIRROR`、`AGENT_DEBIAN_MIRROR`、`AGENT_RUST_DIST`。构建期能用的国内镜像：TUNA 的 kernel/alpine/debian、rsproxy.cn 的 rust dist。
 - `release.yml` 只能手动触发；推送 main 不自动发布未经真实 Win7 验证的版本。

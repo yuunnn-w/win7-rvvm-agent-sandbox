@@ -1,6 +1,81 @@
 # 验证报告
 
-日期：2026-11-29。以下只记录本次改造实际执行的结果。
+日期：2026-11-29 与 2026-11-30。以下只记录实际执行过的结果，并注明环境。
+
+## 0.3.0 增补（2026-11-30）：完整镜像与交叉编译
+
+环境：Windows 开发机 + WSL2 Ubuntu 24.04（12 核 / 32 GB）。**不是真实 Win7 SP1**；所有"能跑"的结论都指这两处。
+
+### 固定输入与下载来源
+
+- 内核 `linux-6.18.65.tar.xz`，SHA-256 `c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d`，从 `mirrors.tuna.tsinghua.edu.cn/kernel/v6.x` 下载并按 SHA 校验；`scripts/build-kernel.sh` 生成的 `.config` 里 `CONFIG_POWER_RESET=y`、`CONFIG_POWER_RESET_SYSCON=y`、`CONFIG_POWER_RESET_SYSCON_POWEROFF=y`、`EXT4_FS`、`BLK_DEV_NVME`、`R8169` 全部为 `y`（无 initrd）。12 核构建约 3 分钟。
+- `alpine-minirootfs-3.24.4-riscv64.tar.gz` 实测 SHA-256 与钉版一致（`010683db…`），从 TUNA 的 alpine 镜像取。
+- 包名清单 244 条，`image/check-packages.py` 对 v3.24 riscv64 main+community 全部解析成功（含新加的 `qemu-x86_64`）。
+- Rust：`AGENT_RUST_DIST=https://rsproxy.cn` 可用（riscv64gc-unknown-linux-musl 宿主的包也能取到）；每个包按 channel 文件里的 `xz_hash` 校验。
+
+### 镜像规模（实测）
+
+| 项 | 值 |
+|---|---|
+| provisioning 解析并安装 | **1325 个包 / 5103.7 MiB**（qemu-user chroot 内约 4 分钟 + 离线缓存 fetch） |
+| `/opt/agent-apk-cache`（离线修复缓存） | 1.9 GB |
+| `/opt/debian-mingw`（Windows 交叉 chroot） | 1.2 GB |
+| `/opt/sysroot-x86_64-linux-gnu`（x86_64 C/C++） | 68 MB |
+| `/opt/sysroot-x86_64-linux-musl`（Rust musl 链接驱动） | 48 MB |
+| `/opt/rustup`（stable 1.100.1 + nightly-2026-11-28） | 2.0 GB（1,293,247,129 + 741,548,758 字节） |
+| 模板文件 | 16 GiB 逻辑 / **11 GB 实占**；`guest_fs_used_bytes=11,084,091,392`，120% 门禁 = 13,300,909,671 < 16 GiB ✓ |
+| 最新一次构建的模板 | SHA-256 `629306da0e3054e830f6cb6f463ff886fa48f268c0c441bc229d489de2bc823a` |
+
+预置的 Rust 记录在镜像的 `/etc/agent-rust-toolchains.txt`：stable 带 `riscv64gc-unknown-linux-musl`、`x86_64-pc-windows-gnu`、`x86_64-unknown-linux-musl`、`x86_64-unknown-linux-gnu` 的目标 std；nightly 带 `rust-src`（`-Z build-std`）。
+
+### Win7 PE（交付物）
+
+`agent-vm.exe` 5,536,768 字节，SHA-256 `c075f62581275f4527103264e9929f04d14342d9a43e3b31a8d63fc17585e1e7`；PE32+，subsystem=console，`MajorOSystemVersion 6.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`；禁用 API（`WaitOnAddress`、`WakeByAddress*`、`ProcessPrng`、`GetSystemTimePreciseAsFileTime`、`GetTempPath2W`、`SetProcessDpiAwarenessContext`、`CreatePseudoConsole`、`SetThreadDescription`）命中 0。CI 的 `win7-pe` 作业与 Wine win7 冒烟门禁同样通过。
+
+同一份源码在两个不同提交上构建出的 PE 字节完全相同（`c075f625…`），这是构建可复现的正面证据；跨机器（CI 与本地）不承诺字节一致，见"尚未验证"。
+
+### Windows 端到端（新镜像，真实 RVVM 来宾）
+
+- `create --image agent-template.img --disk work-final/w.img`：17 秒，工作盘 NTFS 实占 11 GB（模板 16 GiB 逻辑）。
+- `start` → 就绪 **12 秒**；`health` 返回 `image_release=alpine-3.24.4`、`disk_free_bytes≈6.08 GB`。
+- 根挂载确认带 discard：`/dev/nvme0n1p1 on / type ext4 (rw,relatime,discard)`。
+- `ports`：`tcp 0.0.0.0:22 0.0.0.0:22 published`；来宾起 `python3 -m http.server 8831` 后 `tcp 127.0.0.1:8831 … published`，宿主 `curl` 返回 **200**。
+- 带内置公钥的 root SSH 成功（`KERNEL=6.18.65`、`RELEASE=alpine-3.24.4`）。
+- 来宾内预置工具链：gcc/g++/gfortran 15.2.0、clang 22.1.3、python 3.14.10、node v24.22.3、openjdk 21.0.13.1、maven 3.9.16、podman 5.8.11、debootstrap 1.0.142；C 编译运行 `c-ok`，Go `go-ok`。
+- `stop`：**rc=0，220 秒**（串口 `The system is going down NOW! → Sent SIGTERM → Requesting system poweroff → reboot: Power down`；`/opt/debian-mingw/*` 的 bind 挂载在关机时正常卸载）。
+
+### 来宾内的交叉编译（真实模拟硬件，6 vCPU / 6 GiB）
+
+| 测试 | 结果 |
+|---|---|
+| C → Windows PE（`-D_WIN32_WINNT=0x0601 -static -Wl,--subsystem,console:6.1`） | 产出 112,875 字节 PE，`win7-check`：**ok（只导入 Win7 可用的 API）** |
+| C++ → Windows PE | 同上：**ok** |
+| 防线：引用 `WaitOnAddress` | **链接期** `undefined reference to 'WaitOnAddress'`（不是运行期才发现）✓ |
+| CMake + `/opt/mingw/toolchain-x86_64-w64-mingw32.cmake` | `h.exe: PE32+ executable for MS Windows 6.01 (console), x86-64` + 审计 **ok** |
+| C → x86_64 Linux（`x86_64-linux-gnu-gcc`，默认 `-static`） | `ELF 64-bit … statically linked, for GNU/Linux 3.2.0`，来宾内 `qemu-x86_64` 运行 **cross-c-ok**；同一产物拷到 x86_64 主机上直接运行 **✓** |
+| C++ + `/opt/x86_64-linux-toolchain-gnu.cmake` | 静态 ELF，来宾内运行 **cross-cxx-ok** |
+| Rust → `x86_64-unknown-linux-musl` | 4.7 秒构建完成，来宾内运行 **cross-rust-ok** |
+| Rust → `x86_64-pc-windows-gnu`（预编译 std） | 能构建链接，但审计判 **NOT-Win7**：导入 `WaitOnAddress`、`WakeByAddressSingle`、`WakeByAddressAll`、`GetSystemTimePreciseAsFileTime`、`ProcessPrng` —— 这就是 Win7 必须走 tier-3 `x86_64-win7-windows-gnu` + `-Z build-std` 的实测依据 |
+| Go → `GOOS=linux GOARCH=amd64` / `GOOS=windows` | x86_64 Linux 产物运行 **cross-go-ok**；Windows 产物 `PE32+ … for MS Windows 6.01 (console)`（Go ≥1.21 官方只支持 Win10+，仅作能力演示） |
+| `agent-cross` / `chroot-tool` | 进入 chroot 与调用交叉链都可用；bind 挂载由 `/etc/fstab` 预置，包装命令会在 chroot 内按路径重新进入工作目录 |
+
+### 本轮实测发现并修复的缺陷
+
+1. `build-mingw-chroot.sh` 要求 chroot 目录预先存在，和它自己的用法矛盾。
+2. CMake 工具链文件与 `win7-check` 都按绝对路径找 chroot 里的程序；那些是**只在 chroot 内可解析**的符号链接，从来宾侧看是悬空的 → 所有包装命令的判断改为在 chroot 内进行。
+3. `chroot(1)` 换根后原工作目录在新根里没有名字，任何相对路径参数都会失败（`cc1: fatal error: h.c`）→ 包装命令先 bind 再按路径 `cd`。
+4. 包装命令把程序名当参数又传了一遍（`ld: unknown architecture of input file …-gcc`、`ar: invalid option`）。
+5. Rust 预置：Alpine 的 `rustup` 包只装 `rustup-init`；rust 组件包是 rust-installer bundle，必须用它自带的 `install.sh --prefix=`；缺 rustup 的记账文件时 `rustup target list` 报 "missing manifest"；shim 是指向 `/usr/bin/rustup-init` 的、只在来宾内可解析的链接，构建机上 `os.path.exists` 为假导致包装命令一个都没生成（来宾里 `cargo` 仍是 1.96）。
+6. `provision-agent-dev.sh` 结尾清空 `/tmp`，预置脚本必须换位置（文档已改）。
+7. `platform::existing_ancestor`：`--disk work.img`（不带目录的相对路径）失败并打印空路径 —— 两处重复实现合并为一个并补测试。
+8. Win7 审计把 Vista/2000 就有的 API 当 Win8+（CI 拒绝了一个合法 PE）；又把 subsystem `5.2`（比 Win7 更老，可运行）判为不合法 —— 两处都已修正，并让审计与构建门禁共用同一份清单。
+9. x86_64 的 musl 静态 C 路线缺 `crtbeginT.o/crtend.o/libgcc_eh.a`（Alpine 的 `libgcc-static` 只有共享变体）→ C/C++ 改走 glibc cross（实测可运行），musl sysroot 只保留给 Rust。
+
+### 环境限制（不是产品缺陷）
+
+- 这台 WSL2 使用 **mirrored 网络模式**：宿主绑定 22 这类特权端口会被拒（`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`），因此 Linux 宿主上看不到端口发布。已写进 `docs/TROUBLESHOOTING.md`（<1024 需要特权或 `CAP_NET_BIND_SERVICE`）。Windows 侧一切正常。
+- 完整构建链在 WSL 里跑（内核/RVVM/provisioning/chroot/sysroot/Rust 预置/模板），网络验证与关机在 Windows 上跑。
+
 
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
