@@ -34,11 +34,21 @@ case "$YY_MODE" in
     *) echo "YY_THUNKS must be none, objs or objs+lib" >&2; exit 2 ;;
 esac
 
-[ -d "$ROOTFS" ] || { echo "refusing to create $ROOTFS" >&2; exit 1; }
+if [ ! -d "$(dirname -- "$ROOTFS")" ]; then
+    echo "no parent directory for $ROOTFS — check the path" >&2
+    exit 1
+fi
+if [ -e "$ROOTFS" ] && [ ! -d "$ROOTFS" ]; then
+    echo "$ROOTFS exists and is not a directory" >&2
+    exit 1
+fi
+# An existing directory is only accepted when it is empty or already a Debian target,
+# so a typo in the path cannot bury a chroot inside someone else's files.
 if [ -n "$(ls -A "$ROOTFS" 2>/dev/null)" ] && [ ! -f "$ROOTFS/etc/debian_release" ] && [ ! -f "$ROOTFS/etc/deb.debian.org" ]; then
     echo "$ROOTFS is not empty and does not look like a debootstrap target" >&2
     exit 1
 fi
+mkdir -p "$ROOTFS"
 
 echo "debootstrap $SUITE riscv64 -> $ROOTFS"
 debootstrap --arch=riscv64 --variant=minbase --components=main "$SUITE" "$ROOTFS" "$MIRROR"
