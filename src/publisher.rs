@@ -561,10 +561,7 @@ mod tests {
         let children = Children(vec![first_service, second_service, agent]);
         std::thread::sleep(Duration::from_millis(250));
         let status = directory.join("ports.json");
-        let publisher =
-            Publisher::start_with_grace(control_port, status.clone(), Duration::ZERO).unwrap();
-        // The conflict path is exercised with no grace period so the documented stop
-        // behaviour stays observable in a test.
+        let publisher = Publisher::start(control_port, status.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Ok(value) = read_status(&status) {
@@ -602,8 +599,8 @@ mod tests {
         assert_eq!(&reply, b"udp:host");
 
         std::thread::sleep(Duration::from_secs(4));
-        let status = read_status(&status).unwrap();
-        assert!(status
+        let snapshot = read_status(&status).unwrap();
+        assert!(snapshot
             .get("services")
             .and_then(Json::as_array)
             .unwrap()
@@ -623,7 +620,7 @@ mod tests {
         let until = Instant::now() + Duration::from_secs(30);
         let mut republished = false;
         while Instant::now() < until {
-            let value = read_status(&status).unwrap();
+            let value = read_status(&directory.join("ports.json")).unwrap();
             republished = value
                 .get("services")
                 .and_then(Json::as_array)
