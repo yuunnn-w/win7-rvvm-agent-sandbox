@@ -72,23 +72,32 @@
 9. x86_64 的 musl 静态 C 路线缺 `crtbeginT.o/crtend.o/libgcc_eh.a`（Alpine 的 `libgcc-static` 只有共享变体）→ C/C++ 改走 glibc cross（实测可运行），musl sysroot 只保留给 Rust。
 10. 两次模板构想在第 528 字节（GPT 头 CRC）就分叉：`sfdisk` 每次随机生成**分区 UUID**。钉住之后前 1 MiB 完全一致，剩下的差异只在 ext4 超级块的时间字段（结论与验证方法见 `docs/SUPPLY_CHAIN.md`）。中途加的 `tune2fs -q -T` 是无效调用（tune2fs 没有 `-q`），它让打包在写文件系统之前就退出，于是出现过一次"两次构建字节一致"的假象——这正是必须用真实尺寸做对照的原因。
 
-### 未解决：`start` 偶发失败，后台 VM 在启动早期退出
+### 已定位：`start` 报"background VM exited during startup: exit code 1"
 
-现象（本轮出现两次）：`start` 返回 `rc=7`，错误里是
-`background VM exited during startup: exit code 1 (unexpected exit status); last message: agent-vm: service running; ...`。
+现象：`start` 返回 `rc=7`，错误里是
+`background VM exited during startup: exit code 1 (unexpected exit status); last message: agent-vm: service running; ...`，
 子进程的启动日志只有 librvvm 的 staging 警告与 "service running"，没有 Rust panic；
 串口日志在 U-Boot 的 `Hit any key to stop autoboot:  2  1` 处**截断**，Linux 没有继续引导。
 
-已确认的事实：
+根因（本轮直接复现到机制）：**测试脚手架自己把对方的 VM 杀了**。验收脚本在阶段开头执行
+`taskkill /IM agent-vm.exe /F`（按映像名杀），而当时有两条链在同一台机器上并发跑
+（`chain.sh` 的两个实例 + 一条更早的 `run-all.sh`）。被强杀的正是另一条链刚启动的后台 VM：
+退出码 1 是外部 TerminateProcess 的结果，不是本项目任何返回路径（`run` 只会返回 0 或 130，
+错误码是 2-10）；串口停在 autoboot 只是因为"杀掉的时候刚好引导到那里"。同一时刻
+`rm` 那些工作盘报 `Device or resource busy`，也是同一个原因。
 
-- 退出码 1 不来自本项目的任何返回路径（`run` 只会返回 0 或 130，错误码是 2-10），所以是子进程异常终止。
-- 两次都发生在"上一个 VM 被强杀（`taskkill /F`）后立刻 `start`"的场景里；被强杀的进程在 Windows 上
-  还会短暂持有文件句柄（同一时间 `rm` 那些工作盘报 `Device or resource busy`）。
-- 在没有被强杀残留的正常序列里（同一天多次），`start`→就绪 12 秒、端口发布、SSH、优雅关机都正常。
+配套的观察（写进 `docs/TROUBLESHOOTING.md`）：停在 autoboot 的 VM 进程**无法被结束**——
+`taskkill /F` 与 `Stop-Process -Force` 都返回"没有此进程的实例正在运行"，进程却继续占满一个 CPU
+（实测三个这样的进程存活了近 10 小时，累计 CPU 3.3 万秒），并且占着磁盘锁。
 
-结论：**没有复现到稳定的根因**，看起来与"前一个 VM 的文件句柄尚未释放"有关，但不能排除模拟器自身的
-启动竞态。为了能继续查，`start` 现在会把后台进程的 stderr 落到 `<instance>.start.log` 并在错误里
-给出退出码含义与最后一行诊断（见 `e8d5fbd`）。测试脚本一侧的对应处理是：强杀之后等 20 秒再启动。
+处理：验收改为**单条串行链**，每个阶段前用守卫（先 `agent-vm stop`，再确认没有 VM 尺寸的
+`agent-vm.exe`，才继续；见 `test/chain.sh` 的 `clean()`）。之前记录的两次偶发失败没有留下时间戳，
+但它们都发生在同一台机器上还有另一条验收链在跑的时候，机制一致。**结论：不是启动路径的缺陷；
+`start` 的诊断输出（`e8d5fbd`）正是让这件事可读的原因。**
+
+### 已定位：`stop` 之后 VM 进程可能不会立刻消失
+
+（本节结论来自 2026-11-30 的对照实验，见下）
 
 
 

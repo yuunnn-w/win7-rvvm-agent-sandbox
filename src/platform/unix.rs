@@ -71,3 +71,11 @@ pub fn make_sparse(_file: &File) -> Result<()> {
 pub fn preflight_host(_path: &Path) -> Result<()> {
     Ok(())
 }
+
+/// Ends this process. The Windows path has to ask the OS directly because a VM process
+/// that finished its own shutdown has been measured hanging in the C runtime exit path
+/// (see `docs/TROUBLESHOOTING.md`); on Unix the ordinary process exit is used, which has
+/// never shown that behaviour.
+pub fn terminate_self(code: i32) -> ! {
+    std::process::exit(code)
+}

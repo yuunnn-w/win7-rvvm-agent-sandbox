@@ -7,6 +7,7 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 unsafe extern "system" {
+    fn TerminateProcess(process: *mut core::ffi::c_void, code: u32) -> i32;
     fn GetDiskFreeSpaceExW(
         path: *const u16,
         available: *mut u64,
@@ -49,6 +50,22 @@ unsafe extern "system" {
         old: *mut u32,
     ) -> i32;
     fn VirtualFree(address: *mut core::ffi::c_void, size: usize, kind: u32) -> i32;
+}
+
+/// Ends this process immediately, without running the C runtime's exit handlers.
+///
+/// Measured on Windows: after the guest powered off, the VM process had already removed
+/// its instance record but stayed alive as a thread spinning at a full core, and neither
+/// `taskkill /F` nor `Stop-Process -Force` could end it — so it kept holding the disk and
+/// global locks and made the next `start` fail with Busy. The shutdown report is flushed
+/// by the caller before this runs, and there is nothing left to clean up.
+pub fn terminate_self(code: i32) -> ! {
+    // SAFETY: -1 is the current-process pseudo-handle, which TerminateProcess accepts.
+    // If it somehow returns or fails, the normal exit path below still ends the process.
+    unsafe {
+        TerminateProcess(-1_isize as *mut core::ffi::c_void, code as u32);
+    }
+    std::process::exit(code)
 }
 
 fn wide(path: &Path) -> Result<Vec<u16>> {

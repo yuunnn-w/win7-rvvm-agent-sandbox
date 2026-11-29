@@ -6,6 +6,7 @@ use crate::engine;
 use crate::error::{Error, ErrorCode, Result};
 use crate::instance;
 use crate::json::Json;
+use crate::platform;
 use crate::settings::{self, Settings};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -102,7 +103,7 @@ fn run_from_default_config() -> Result<i32> {
     config.console_settings = Some(settings);
     config.attach_console = true;
     let report = engine::run(&config)?;
-    Ok(if report.interrupted { 130 } else { 0 })
+    finish_vm_process(&report)
 }
 
 fn dispatch(command: &str, cursor: &mut Cursor) -> Result<i32> {
@@ -258,7 +259,22 @@ fn run_command(cursor: &mut Cursor) -> Result<i32> {
         report.created,
         report.ephemeral
     );
-    Ok(if report.interrupted { 130 } else { 0 })
+    finish_vm_process(&report)
+}
+
+/// Ends the process after a VM this process owned has stopped.
+///
+/// By the time `engine::run` returns the machine is freed and the instance record, the
+/// disk lock and the global lock are released, so there is no work left to do. On Windows
+/// the process was measured staying alive inside the exit path afterwards — one thread at a
+/// full core per stopped VM, and neither `taskkill /F` nor `Stop-Process -Force` could end
+/// it — which the next `start` then sees as a busy lock. Exiting through the OS directly is
+/// the only reliable way not to leave that behind.
+fn finish_vm_process(report: &engine::RunReport) -> ! {
+    use std::io::Write;
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    platform::terminate_self(if report.interrupted { 130 } else { 0 })
 }
 
 fn start_command(cursor: &mut Cursor) -> Result<i32> {
