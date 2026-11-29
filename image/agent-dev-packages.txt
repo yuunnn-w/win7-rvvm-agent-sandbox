@@ -77,6 +77,7 @@ htop
 lsof
 strace
 perf
+bpftrace
 ctags
 jq
 bat
@@ -84,6 +85,7 @@ fd
 fzf
 ripgrep
 meld
+cloc
 
 # C/C++ 编译器、构建系统与打包辅助
 build-base
@@ -114,6 +116,17 @@ swig
 ccache
 sccache
 distcc
+
+# 调试与内存/性能分析（按需手动运行，没有守护进程）
+gdb
+lldb
+valgrind
+
+# 静态分析、构建诊断与文档
+cppcheck
+bear
+doxygen
+graphviz
 
 # C/C++ 库开发包（无 GUI/显示栈：这台 VM 没有显示设备）
 musl-dev
@@ -185,6 +198,9 @@ cargo
 rustfmt
 rust-clippy
 rust-analyzer
+# rustup 让构建期可以预置比发行版更新的 stable/nightly（Win7 交叉需要 nightly 的
+# -Z build-std）；预置内容见 image/preseed-rustup.sh，运行期不再联网。
+rustup
 go
 gopls
 delve
@@ -198,6 +214,7 @@ py3-requests
 py3-pytest
 py3-flask
 py3-numpy
+py3-pandas
 uv
 pipx
 ruff
@@ -208,8 +225,9 @@ pnpm
 yarn
 ruby
 ruby-dev
-php83
-php83-cli
+# Alpine 3.24 把 CLI 直接放在 php84 包里（3.21 时代的 phpNN-cli 已不存在）
+php84
+php84-dev
 composer
 openjdk21-jdk
 maven
@@ -220,6 +238,11 @@ tcl-dev
 perl
 perl-dev
 pike
+
+# 数据与统计（离线可用，无常驻进程）
+R
+R-mathlib
+gnuplot
 
 # 数据服务：装但不 enable，开机不启动，按需手动运行
 postgresql
