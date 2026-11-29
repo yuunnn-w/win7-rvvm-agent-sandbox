@@ -19,11 +19,10 @@ win7-check myapp.exe            # 输出 ok 或 NOT-Win7 并列出问题
 Alpine 3.24（以及 edge）的 riscv64 仓库**不提供 mingw-w64**。因此 Windows 目标由镜像里的 Debian chroot 提供（构建期一次性生成，见 `image/README.md` 与 `docs/BUILD.md`）：
 
 ```
-/opt/debian-mingw/usr/bin/x86_64-w64-mingw32-gcc   # C
+/opt/debian-mingw/usr/bin/x86_64-w64-mingw32-gcc   # C，64 位目标
 /opt/debian-mingw/usr/bin/x86_64-w64-mingw32-g++   # C++
-/opt/debian-mingw/usr/bin/i686-w64-mingw32-*       # 32 位目标
 /opt/mingw/toolchain-x86_64-w64-mingw32.cmake      # CMake 工具链文件
-/opt/yy-thunks/                                    # 可选，见 §4
+# 可选：MINGW_I686=1 加 32 位目标；YY_THUNKS=objs 才放 YY-Thunks（见 §4）
 ```
 
 ```sh
@@ -60,18 +59,33 @@ cmake -DCMAKE_TOOLCHAIN_FILE=/opt/mingw/toolchain-x86_64-w64-mingw32.cmake ..
 
 用 `LoadLibrary`/`GetProcAddress` + 回退实现把新 API 补上（`GetTickCount64`、`DecodePointer`/`EncodePointer`、`RegDeleteKeyEx`、`WaitOnAddress` 等），**不改源码**、纯链接期开关。
 
-**内置（objs 形式，约 21.8 MB）**，因为它解决的是 §1 第 2 条挡不住的那类问题：当你的依赖（第三方库、预编译对象）引用了 Win8+ API，光设 `_WIN32_WINNT` 没用，而手写 shim 很累。它的价值正好补上"避免新 API"这条硬约束的缺口。
+**默认不内置**——实测它在我们的 MinGW 路线上链不上（见 §5）：它的 `.obj` 是 MSVC 生成的，引用 MSVC 的 C++ 运行时符号（`??_7type_info@@6B@`、`??_R2IUnknown@@8`），mingw 的 GNU `ld` 直接报未定义引用。
+
+它真正的用武之地是 **MSVC / clang-cl + lld-link** 那条路线（官方也是按这两种链接器给用法）。如果哪天走那条路，按需只取需要的那一个文件即可：`objs/x64/YY_Thunks_for_Win7.obj` 是 6.5 MB，整套 objs 解出来是 96 MB。所以脚本里保留 `YY_THUNKS=none|objs|objs+lib` 开关，默认 `none`。
 
 用法与限制（按官方文档）：
 
 - MSVC link：直接加 `objs\<arch>\YY_Thunks_for_Win7.obj`（本项目目标是 6.1.7601），并设链接器 `Minimum Required Version = 6.1`。
 - lld-link：用 `YY-Thunks-Lib`（214 MB，默认**不**内置，需要时 `YY_THUNKS=objs+lib` 重新构建 chroot），加 `-LIBPATH:<root>/lib/6.1.7601.0/x64`（顺序要在 Windows SDK 之前）与 `-SUBSYSTEM:CONSOLE",6.1"`。
 - **DLL 必须额外设置入口点**，否则 `thread_local` 在旧系统上可能崩溃：`-ENTRY:DllMainCRTStartupForYY_Thunks` 加上对应的 `/alternatename:`。
-- 官方只背书 MSVC link 与 lld-link。用 MinGW 的 GNU `ld` 直接链 MSVC 的 `.obj` 在 x64 COFF 上通常可行但不在其支持声明里；我们在构建期实测，结果写在这里（见 §5）。不通过时的稳妥做法：用 `clang++ -fuse-ld=lld`（`lld` 已在预置清单里）走 lld 路线。
+- 官方只背书 MSVC link 与 lld-link。我们用 MinGW 的 GNU `ld` 实测**不通过**，所以不要把 YY-Thunks 当作 MinGW 方案的一部分。
 
-## 5. 实测结论
+## 5. 实测结论（2026-11-30，Debian trixie **riscv64** chroot，经 binfmt 构建）
 
-（构建期验证后填写：chroot 体积与耗时、交叉编译产物通过 `win7-check`、以及 `x86_64-w64-mingw32-gcc` 直接链 `YY_Thunks_for_Win7.obj` 是否成功；失败则给出 `clang++ -fuse-ld=lld` 的可用命令行。）
+| 步骤 | 结果 |
+|---|---|
+| `debootstrap --arch=riscv64 --variant=minbase trixie` | 成功，844 秒，基座 198 MB |
+| 装 `gcc-mingw-w64-x86-64` / `g++-mingw-w64-x86-64` / `mingw-w64-tools` + cmake/ninja/pkg-config/make | 成功（GCC 14.2.0-17+27，win32 与 posix 两种 runtime），chroot 合计 **617 MB**；再加 i686 一套会多约 200 MB，因此脚本里 `MINGW_I686` 默认关闭 |
+| `MessageBoxA` 程序，`-D_WIN32_WINNT=0x0601 -static -Wl,--subsystem,console:6.1` | ✅ 产物只导入 **KERNEL32.dll / USER32.dll / msvcrt.dll**，禁用项计数 **0**（即 §6 审计通过，无需额外运行时） |
+| `WaitOnAddress` 程序（Win8+ API） | ❌ **链接期就失败**：`undefined reference to 'WaitOnAddress'` —— mingw-w64 的导入库里没有它 |
+| 同一程序链上 `YY_Thunks_for_Win7.obj`（x64，6.5 MB） | ❌ `undefined reference to ??_7type_info@@6B@` / `??_R2IUnknown@@8`：MSVC 生成的对象，GNU ld 链不动 |
+
+由此得到两条重要结论：
+
+1. **MinGW 路线的 Win7 兼容性主要由链接器保证**：新 API 根本不在它的导入库里，误用会在链接时报错，而不是等到 Win7 上启动失败。`win7-check` 因此是第二道确认（也用于检查别人给的 .exe/.o 与运行时依赖），不是第一道防线。
+2. **VC-LTL 的目标在这条路线上天然成立**（只链 msvcrt.dll，不引入 UCRT/vcruntime），所以不需要它；YY-Thunks 属于 MSVC/lld-link 生态的工具，不内置。
+
+未验证：`clang -target x86_64-pc-windows-msvc` + `lld-link` + MSVC/Windows SDK 头这条组合——riscv64 上没有对应的 SDK 包，要走这条路得自己带 sysroot，届时再评估 YY-Thunks 与 VC-LTL。
 
 ## 6. 维护规则
 

@@ -11,22 +11,25 @@ set -eu
 ROOTFS=${1:?usage: build-mingw-chroot.sh CHROOT_DIR [MIRROR]}
 MIRROR=${2:-http://deb.debian.org/debian/}
 SUITE=trixie
+# 默认只装 64 位目标；需要 32 位时 MINGW_I686=1（两套 runtime 各约 200 MB，别默认带上）。
 CROSS_PACKAGES="
 gcc-mingw-w64-x86-64
 g++-mingw-w64-x86-64
-gcc-mingw-w64-i686
-g++-mingw-w64-i686
 mingw-w64-tools
 cmake
 ninja-build
 pkg-config
 make
-python3
 "
-# YY-Thunks 的预编译目标文件（MIT）。默认只取 objs（约 22 MB），它把 Win8+ API 回填成
-# 在 Win7 上可用的实现；需要 lld-link 的 lib 形式时用 --with-yy-thunks-lib。
+if [ "${MINGW_I686:-0}" = 1 ]; then
+    CROSS_PACKAGES="$CROSS_PACKAGES gcc-mingw-w64-i686 g++-mingw-w64-i686"
+fi
+# YY-Thunks（MIT）：它的 .obj 是 MSVC 生成的，带 MSVC 的 RTTI/vftable 符号
+# （??_7type_info@@6B@ 等），实测无法被 mingw 的 GNU ld 链接；只有走 clang-cl/lld-link
+# 加 MSVC 风格运行时的路线才有意义，所以默认不内置。需要时 YY_THUNKS=objs 取整套
+# （96 MB），或只取单个 arch/版本（x64 的 Win7 那一个 obj 是 6.5 MB）。
 YY_TAG=v1.2.3
-YY_MODE=${YY_THUNKS:-objs}
+YY_MODE=${YY_THUNKS:-none}
 
 case "$YY_MODE" in
     none|objs|objs+lib) ;;
