@@ -1,0 +1,3 @@
+#!/bin/sh
+# Online discard handles normal deletes; this catches historical or unaligned ranges.
+fstrim -v / >/var/log/agent-fstrim.log 2>&1

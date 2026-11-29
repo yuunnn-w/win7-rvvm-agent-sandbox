@@ -1,0 +1,10 @@
+#!/sbin/openrc-run
+description="Generate per-clone agent VM SSH host keys"
+depend() { before sshd; }
+start() {
+    if [ ! -s /etc/ssh/ssh_host_rsa_key ]; then
+        ssh-keygen -q -t rsa -b 3072 -N '' -f /etc/ssh/ssh_host_rsa_key || return 1
+    fi
+    chmod 600 /etc/ssh/ssh_host_rsa_key
+    chmod 644 /etc/ssh/ssh_host_rsa_key.pub
+}

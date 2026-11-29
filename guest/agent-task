@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-only
+"""Persistent, resource-bounded agent task wrapper. Python standard library only."""
+import base64
+import errno
+import fcntl
+import json
+import os
+import platform
+import re
+import resource
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+from pathlib import Path
+
+TASK_ROOT = Path(os.environ.get("AGENT_TASK_ROOT", "/var/lib/agent-vm/tasks"))
+WORKSPACE = Path("/workspace")
+MAX_SPEC = 96 * 1024 * 1024
+MAX_STDIN = 64 * 1024 * 1024
+MAX_ARCHIVE = 16 * 1024 * 1024 * 1024
+ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+ALLOWED_ENV = {"PATH", "HOME", "LANG", "LC_ALL", "CC", "CXX", "AR", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CARGO_HOME", "RUSTFLAGS", "GOPATH", "GOPROXY", "GOFLAGS", "GOOS", "GOARCH", "GOAMD64", "GORISCV64", "CGO_ENABLED", "CARGO_NET_OFFLINE", "NPM_CONFIG_OFFLINE", "SOURCE_DATE_EPOCH", "PYTHONPATH", "PIP_NO_INDEX", "PIP_FIND_LINKS"}
+
+
+class TaskError(Exception):
+    pass
+
+
+def atomic_json(path, value):
+    temporary = path.with_name(path.name + ".tmp")
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, sort_keys=True, separators=(",", ":"))
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(temporary, path)
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def validate_id(value):
+    if not isinstance(value, str) or not ID_RE.fullmatch(value):
+        raise TaskError("invalid task id")
+    return value
+
+
+def task_dir(value):
+    validate_id(value)
+    return TASK_ROOT / value
+
+
+def safe_workspace(value):
+    if not isinstance(value, str) or "\0" in value:
+        raise TaskError("invalid workspace path")
+    root = WORKSPACE.resolve(strict=True)
+    path = Path(value)
+    if not path.is_absolute():
+        raise TaskError("workspace path must be absolute")
+    resolved = path.resolve(strict=False)
+    if resolved != root and root not in resolved.parents:
+        raise TaskError("workspace path escapes /workspace")
+    return resolved
+
+
+def validate_spec(spec):
+    if not isinstance(spec, dict) or spec.get("format") != 1:
+        raise TaskError("unsupported task description")
+    validate_id(spec.get("id"))
+    safe_workspace(spec.get("cwd"))
+    command = spec.get("command")
+    if not isinstance(command, list) or not command or any(not isinstance(x, str) or "\0" in x for x in command):
+        raise TaskError("invalid command")
+    timeout = spec.get("timeout_seconds")
+    output_limit = spec.get("output_limit")
+    if not isinstance(timeout, int) or not 1 <= timeout <= 86400:
+        raise TaskError("invalid timeout")
+    if not isinstance(output_limit, int) or not 4096 <= output_limit <= 64 * 1024 * 1024:
+        raise TaskError("invalid output limit")
+    memory = spec.get("memory_limit_mib")
+    pids = spec.get("pid_limit")
+    if memory is not None and (not isinstance(memory, int) or not 16 <= memory <= 16384):
+        raise TaskError("invalid memory limit")
+    if pids is not None and (not isinstance(pids, int) or not 1 <= pids <= 4096):
+        raise TaskError("invalid pid limit")
+    environment = spec.get("environment")
+    if not isinstance(environment, dict):
+        raise TaskError("invalid environment")
+    for key, value in environment.items():
+        custom = key.startswith("AGENT_") and re.fullmatch(r"AGENT_[A-Z0-9_]+", key)
+        if key not in ALLOWED_ENV and not custom:
+            raise TaskError("environment variable is not allowed: " + key)
+        if not isinstance(value, str) or "\0" in value:
+            raise TaskError("invalid environment value")
+    encoded = spec.get("stdin_base64")
+    if not isinstance(encoded, str) or len(encoded) > MAX_STDIN * 4 // 3 + 8:
+        raise TaskError("invalid stdin")
+    try:
+        stdin = base64.b64decode(encoded, validate=True)
+    except Exception as error:
+        raise TaskError("invalid base64 stdin") from error
+    if len(stdin) > MAX_STDIN:
+        raise TaskError("stdin is too large")
+    return stdin
+
+
+def start(spec, announce=True):
+    stdin = validate_spec(spec)
+    TASK_ROOT.mkdir(parents=True, mode=0o700, exist_ok=True)
+    directory = task_dir(spec["id"])
+    try:
+        directory.mkdir(mode=0o700)
+    except FileExistsError as error:
+        raise TaskError("task id already exists") from error
+    with open(directory / "stdin", "wb") as handle:
+        handle.write(stdin)
+        handle.flush()
+        os.fsync(handle.fileno())
+    atomic_json(directory / "spec.json", spec)
+    boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip() if Path("/proc/sys/kernel/random/boot_id").exists() else "unknown"
+    atomic_json(directory / "status.json", {"state": "running", "id": spec["id"], "boot_id": boot_id, "started_unix": time.time()})
+    process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "_supervise", str(directory)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    atomic_json(directory / "supervisor.json", {"pid": process.pid})
+    if announce:
+        print(spec["id"])
+
+
+def preexec_limits(spec):
+    def apply():
+        if spec.get("memory_limit_mib") is not None:
+            amount = spec["memory_limit_mib"] * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (amount, amount))
+        if spec.get("pid_limit") is not None:
+            amount = spec["pid_limit"]
+            resource.setrlimit(resource.RLIMIT_NPROC, (amount, amount))
+        os.umask(0o077)
+    return apply
+
+
+def drain(stream, path, limit, result, key):
+    total = 0
+    stored = 0
+    with open(path, "wb", buffering=0) as output:
+        while True:
+            data = stream.read(65536)
+            if not data:
+                break
+            total += len(data)
+            allowed = min(len(data), max(0, limit - stored))
+            if allowed:
+                output.write(data[:allowed])
+                stored += allowed
+        os.fsync(output.fileno())
+    result[key] = {"bytes": total, "stored": stored, "truncated": total > stored}
+    stream.close()
+
+
+def supervise(directory):
+    spec = read_json(directory / "spec.json")
+    status_path = directory / "status.json"
+    status = read_json(status_path)
+    process = None
+    try:
+        environment = {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/home/agent", "LANG": "C.UTF-8", "GOPROXY": "off", "PIP_NO_INDEX": "1", "CARGO_NET_OFFLINE": "true", "NPM_CONFIG_OFFLINE": "true"}
+        environment.update(spec["environment"])
+        with open(directory / "stdin", "rb") as stdin:
+            process = subprocess.Popen(spec["command"], cwd=safe_workspace(spec["cwd"]), env=environment, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True, preexec_fn=preexec_limits(spec), close_fds=True)
+        status.update({"pid": process.pid, "pgid": process.pid})
+        atomic_json(status_path, status)
+        results = {}
+        threads = [threading.Thread(target=drain, args=(process.stdout, directory / "stdout", spec["output_limit"], results, "stdout")), threading.Thread(target=drain, args=(process.stderr, directory / "stderr", spec["output_limit"], results, "stderr"))]
+        for thread in threads:
+            thread.start()
+        deadline = time.monotonic() + spec["timeout_seconds"]
+        timed_out = False
+        kill_deadline = None
+        term_sent = False
+        while process.poll() is None:
+            now = time.monotonic()
+            cancelled_now = (directory / "cancel.requested").exists()
+            if now >= deadline and not timed_out:
+                timed_out = True
+            if (timed_out or cancelled_now) and not term_sent:
+                signal_group(process.pid, signal.SIGTERM)
+                term_sent = True
+                kill_deadline = now + 5
+            if term_sent and now >= kill_deadline:
+                signal_group(process.pid, signal.SIGKILL)
+                kill_deadline = float("inf")
+            time.sleep(0.05)
+        returncode = process.wait()
+        for thread in threads:
+            thread.join()
+        cancelled = (directory / "cancel.requested").exists()
+        status.update({"state": "cancelled" if cancelled else "timeout" if timed_out else "finished", "returncode": returncode, "exit_code": returncode if returncode >= 0 else 128 + -returncode, "timed_out": timed_out, "cancelled": cancelled, "finished_unix": time.time(), **results})
+        atomic_json(status_path, status)
+    except Exception as error:
+        if process is not None and process.poll() is None:
+            signal_group(process.pid, signal.SIGKILL)
+        status.update({"state": "failed", "returncode": 127, "exit_code": 127, "error": str(error)[:4096], "finished_unix": time.time()})
+        atomic_json(status_path, status)
+
+
+def signal_group(pgid, signal_number):
+    try:
+        os.killpg(pgid, signal_number)
+    except ProcessLookupError:
+        pass
+
+
+def refresh_status(directory):
+    status = read_json(directory / "status.json")
+    if status.get("state") == "running":
+        boot_id = Path("/proc/sys/kernel/random/boot_id").read_text().strip() if Path("/proc/sys/kernel/random/boot_id").exists() else "unknown"
+        if boot_id != status.get("boot_id"):
+            status.update({"state": "lost", "exit_code": 125, "error": "virtual machine rebooted while task was running"})
+            atomic_json(directory / "status.json", status)
+        else:
+            supervisor_path = directory / "supervisor.json"
+            if supervisor_path.exists():
+                supervisor_pid = read_json(supervisor_path)["pid"]
+                try:
+                    os.kill(supervisor_pid, 0)
+                except ProcessLookupError:
+                    status.update({"state": "lost", "exit_code": 125, "error": "task supervisor exited without final status"})
+                    atomic_json(directory / "status.json", status)
+    return status
+
+
+def emit_result(directory):
+    status = refresh_status(directory)
+    for name, output in (("stdout", sys.stdout.buffer), ("stderr", sys.stderr.buffer)):
+        path = directory / name
+        if path.exists():
+            with open(path, "rb") as handle:
+                shutil.copyfileobj(handle, output)
+    sys.stdout.buffer.flush()
+    sys.stderr.buffer.flush()
+    if status.get("error"):
+        print(status["error"], file=sys.stderr)
+    return int(status.get("exit_code", 125))
+
+
+def wait_for(directory):
+    while refresh_status(directory).get("state") == "running":
+        time.sleep(0.2)
+    return emit_result(directory)
+
+
+def cancel(directory):
+    (directory / "cancel.requested").touch(mode=0o600, exist_ok=True)
+    status = refresh_status(directory)
+    if status.get("state") == "running" and status.get("pgid"):
+        signal_group(int(status["pgid"]), signal.SIGTERM)
+    print(json.dumps(refresh_status(directory), sort_keys=True))
+
+
+def import_archive():
+    root = WORKSPACE.resolve(strict=True)
+    total = 0
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as archive:
+        for member in archive:
+            if not (member.isfile() or member.isdir()):
+                raise TaskError("archive links and special files are not allowed")
+            if member.name.startswith("/") or ".." in Path(member.name).parts:
+                raise TaskError("archive path traversal")
+            total += member.size
+            if total > MAX_ARCHIVE:
+                raise TaskError("archive size limit exceeded")
+            destination = root / member.name
+            resolved_parent = destination.parent.resolve(strict=False)
+            if resolved_parent != root and root not in resolved_parent.parents:
+                raise TaskError("archive parent escapes through a symlink")
+            if destination.is_symlink():
+                raise TaskError("refusing to overwrite a symlink")
+            if member.isdir():
+                destination.mkdir(parents=True, exist_ok=True)
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            source = archive.extractfile(member)
+            with open(destination, "wb") as output:
+                shutil.copyfileobj(source, output)
+            os.chmod(destination, 0o755 if member.mode & 0o100 else 0o600)
+
+
+def export_archive():
+    root = WORKSPACE.resolve(strict=True)
+    total = 0
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|", format=tarfile.PAX_FORMAT) as archive:
+        for base, directories, files in os.walk(root, followlinks=False):
+            for name in directories + files:
+                path = Path(base) / name
+                if path.is_symlink() or not (path.is_dir() or path.is_file()):
+                    raise TaskError("workspace contains links or special files; export refused")
+                info = archive.gettarinfo(str(path), arcname=str(path.relative_to(root)))
+                total += info.size
+                if total > MAX_ARCHIVE:
+                    raise TaskError("workspace export limit exceeded")
+                if info.isfile():
+                    with open(path, "rb") as handle:
+                        archive.addfile(info, handle)
+                else:
+                    archive.addfile(info)
+
+
+def health():
+    workspace = safe_workspace("/workspace")
+    probe = workspace / (".agent-health-" + str(os.getpid()))
+    with open(probe, "wb") as handle:
+        handle.write(b"ok")
+        handle.flush()
+        os.fsync(handle.fileno())
+    probe.unlink()
+    release = Path("/etc/agent-image-release")
+    result = {"format": 1, "architecture": platform.machine(), "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "workspace_writable": True, "disk_free_bytes": shutil.disk_usage(workspace).free, "image_release": release.read_text(encoding="utf-8")[:65536] if release.exists() else "unknown"}
+    print(json.dumps(result, sort_keys=True))
+
+
+def main():
+    if len(sys.argv) < 2:
+        raise TaskError("expected start, run, status, wait, cancel, health, import or export")
+    action = sys.argv[1]
+    if action == "_supervise":
+        supervise(Path(sys.argv[2]))
+        return 0
+    if action in ("start", "run"):
+        data = sys.stdin.buffer.read(MAX_SPEC + 1)
+        if len(data) > MAX_SPEC:
+            raise TaskError("task description is too large")
+        spec = json.loads(data)
+        start(spec, announce=action == "start")
+        if action == "run":
+            return wait_for(task_dir(spec["id"]))
+        return 0
+    if action == "health":
+        health()
+        return 0
+    if action == "import":
+        import_archive()
+        return 0
+    if action == "export":
+        export_archive()
+        return 0
+    directory = task_dir(sys.argv[2] if len(sys.argv) > 2 else "")
+    if action == "status":
+        print(json.dumps(refresh_status(directory), sort_keys=True))
+        return 0
+    if action == "wait":
+        return wait_for(directory)
+    if action == "cancel":
+        cancel(directory)
+        return 0
+    raise TaskError("unknown action")
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (TaskError, ValueError, OSError, json.JSONDecodeError) as error:
+        print("agent-task: " + str(error), file=sys.stderr)
+        sys.exit(2)
