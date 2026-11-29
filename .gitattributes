@@ -1,0 +1,11 @@
+# 仓库内的文本一律 LF：这些脚本会被 sh 直接执行，也会被 git clone 到 Linux 构建机上；
+# CRLF 会让 sh 报 "Illegal option -\r"。不想继承全局 core.autocrlf 的行为。
+* text eol=lf
+*.img binary
+*.exe binary
+*.dll binary
+*.bin binary
+*.tar.gz binary
+*.zip binary
+*.woff binary
+*.png binary
