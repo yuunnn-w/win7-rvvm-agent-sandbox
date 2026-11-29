@@ -59,7 +59,9 @@ image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw" \
 AGENT_DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian/ \
   image/build-x86-linux-sysroot.sh "$ROOTFS" musl gnu
 # Rust：预置 stable 与钉住的 nightly（含 rust-src）+ Windows/x86_64-Linux 目标 std
-chroot "$ROOTFS" /bin/sh /tmp/preseed-rustup.sh     # RUSTUP_DIST_SERVER 可指向 rsproxy.cn
+#   先复制到 rootfs 的 /root/：provisioning 结尾会清空 /tmp
+cp image/preseed-rustup.sh "$ROOTFS/root/preseed-rustup.sh"
+chroot "$ROOTFS" /bin/sh /root/preseed-rustup.sh   # RUSTUP_DIST_SERVER 可指向 rsproxy.cn
 ```
 
 `build-template.sh` 把 CMake 工具链文件、`win7-check` 审计脚本、`agent-cross`、
