@@ -17,6 +17,7 @@
 - JSON 控制帧、Unicode 和二进制分块测试。
 - 磁盘锁、稀疏克隆、备份、恢复和重置核心测试。
 - Python 代理语法、Shell 脚本语法和 `git diff --check`。
+- Windows 开发机上 `sh scripts/check-core.sh` 完整通过：`git diff --check`、`cargo fmt --check`、core Clippy `-D warnings` 和 23 项 Rust 测试。该机的 `python3` 是 Store 占位程序（退出码 49），脚本改为探测可用解释器后使用 `python`；来宾集成测试因缺少 procfs 明确跳过，仍由 CI 的 Linux `core` 作业实际执行。
 - 固定 RVVM 源码构建，完整 Linux `--all-features` 编译、测试和最终 `agent-vm` 可执行文件链接。
 - 最终 CLI `--version` 和 `--help` 实际运行。
 

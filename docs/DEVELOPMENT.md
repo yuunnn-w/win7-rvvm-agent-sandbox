@@ -18,6 +18,8 @@ find scripts image -name '*.sh' -type f -exec sh -n {} +
 git diff --check
 ```
 
+也可以直接 `sh scripts/check-core.sh`，它会按上面的顺序执行并自动选择可用的 Python 3 解释器。`tests/test_guest.py` 启动真实的 `guest/agent-control`，需要 Linux procfs；在 Windows 或 macOS 上它跳过并给出原因，不代表网络实现通过。
+
 `publisher` 集成测试启动真实本地代理、TCP/UDP echo 服务并验证冲突作用域。测试使用端口白名单、PID 白名单和测试端口映射模拟不同来宾网络命名空间；生产环境不设置这些测试变量。
 
 ## RVVM 修改

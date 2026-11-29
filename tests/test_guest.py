@@ -80,6 +80,15 @@ threading.Event().wait()
 """
 
 
+# agent-control enumerates sockets and boot identity from procfs, so the host has
+# to provide it; this mirrors the Linux guest, not a portable test harness.
+PROCFS_INPUTS = ("/proc/net/tcp", "/proc/net/udp", "/proc/sys/kernel/random/boot_id")
+
+
+@unittest.skipUnless(
+    all(os.path.exists(path) for path in PROCFS_INPUTS),
+    "guest/agent-control needs Linux procfs; run this test on Linux or in CI",
+)
 class GuestIntegration(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory(prefix="agent-guest-test-")

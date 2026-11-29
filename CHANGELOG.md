@@ -1,5 +1,10 @@
 # 变更记录
 
+## 未发布
+
+- `scripts/check-core.sh` 改为探测可用的 Python 3 解释器：Windows 上 `python3` 是 Store 占位程序，只返回退出码 49。
+- `tests/test_guest.py` 在缺少 Linux procfs 的主机上显式跳过并说明原因，不再表现为来宾代理断言失败；CI 仍实际执行。
+
 ## 0.2.0 — 2026-11-29
 
 纯虚拟机架构改造，命令行不兼容 0.1.0 的 Agent 管理接口。
