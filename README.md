@@ -117,5 +117,6 @@ scripts/build-linux.sh /path/to/fw_payload.bin
 Windows 完整构建只需 LLVM-MinGW、RVVM 和固件，不再需要 libssh2、mbedTLS 或第三方 SSH 客户端库。
 
 详见 `docs/BUILD.md`、`docs/ARCHITECTURE.md`、`docs/OPERATIONS.md`、`docs/TROUBLESHOOTING.md`、`docs/VERIFICATION.md`。
+来宾内可以交叉编译 Windows 程序：模板里预置一个 Debian riscv64 chroot 提供 MinGW-w64 交叉链，`win7-check` 核对 PE 是否只依赖 Win7 可用的 API。规则与第三方兼容性库（VC-LTL5、YY-Thunks）的取舍见 `docs/WIN7-COMPAT.md`。
 
 项目自有代码采用 GPL-3.0-only，第三方组件保留各自许可证。

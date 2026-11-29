@@ -19,7 +19,7 @@ jobs:
       - name: Shell syntax
         run: |
           find scripts image -name '*.sh' -type f -exec sh -n {} +
-          sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim
+          sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim guest/win7-check
 
   win7-pe:
     runs-on: ubuntu-24.04

@@ -49,6 +49,10 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
   ROOTFS KERNEL_IMAGE agent-template.img agent.pub root.pub root.hash agent.hash
 ```
 
+Windows 交叉编译用的是另一个 chroot：先在联网的构建机上运行
+`image/build-mingw-chroot.sh <rootfs>/opt/debian-mingw`（Debian trixie riscv64 minbase + mingw-w64），
+`build-template.sh` 会把 CMake 工具链文件与 `win7-check` 一并装进模板。规则与第三方库取舍见 `docs/WIN7-COMPAT.md`。
+
 公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 16 GiB。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
 
 OpenSSH 自带 SFTP subsystem，不安装 agent 文件传输服务。

@@ -35,6 +35,15 @@ install -m 755 "$ROOT/guest/agent-firstboot" "$STAGE/etc/init.d/agent-firstboot"
 install -m 644 "$ROOT/guest/sshd-agent.conf" "$STAGE/etc/ssh/sshd_config.d/agent.conf"
 install -m 644 "$ROOT/guest/agent-environment.sh" "$STAGE/etc/profile.d/agent-environment.sh"
 install -m 755 "$ROOT/guest/agent-fstrim" "$STAGE/etc/periodic/weekly/agent-fstrim"
+install -m 755 "$ROOT/guest/win7-check" "$STAGE/usr/local/bin/win7-check"
+# The mingw chroot (when the builder prepared one) carries the Windows cross toolchain.
+if [ -d "$STAGE/opt/debian-mingw/usr/bin" ]; then
+    mkdir -p "$STAGE/opt/mingw"
+    install -m 644 "$ROOT/image/mingw/toolchain-x86_64-w64-mingw32.cmake"         "$STAGE/opt/mingw/toolchain-x86_64-w64-mingw32.cmake"
+    for tool in gcc g++ objdump; do
+        ln -sf "/opt/debian-mingw/usr/bin/x86_64-w64-mingw32-$tool" "$STAGE/usr/local/bin/x86_64-w64-mingw32-$tool" 2>/dev/null
+    done
+fi
 cp "$KERNEL" "$STAGE/boot/Image"
 cat > "$STAGE/boot/extlinux/extlinux.conf" <<'EOF'
 DEFAULT agent

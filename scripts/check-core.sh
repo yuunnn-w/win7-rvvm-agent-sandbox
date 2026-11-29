@@ -25,4 +25,4 @@ cargo test --no-default-features -- --test-threads=1
 "$PYTHON" -m py_compile guest/agent-control image/check-packages.py
 "$PYTHON" tests/test_guest.py -v
 find scripts image -name '*.sh' -type f -exec sh -n {} +
-sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim
+sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim guest/win7-check

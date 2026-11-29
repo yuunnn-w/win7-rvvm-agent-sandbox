@@ -11,6 +11,8 @@
 - `provision-agent-dev.sh` 支持 `AGENT_APK_OFFLINE_CACHE=1`，把已装包与本地索引存进 `/opt/agent-apk-cache`，离线可 `apk fix`；`build-template.sh` 保留该本地仓库。
 - `agent` 账户补 `subuid`/`subgid` 区间，rootless 容器开箱可用；删除遗留的 `/workspace` 目录，`reset` 错误提示不再提 `/workspace`。
 - `image/build-template.sh` 接受已记录包清单的 rootfs，不再只认 `/etc/alpine-release`。
+- 新增 Windows 交叉编译能力：`image/build-mingw-chroot.sh` 在构建期生成 Debian trixie riscv64 chroot 并安装 mingw-w64 交叉链（Alpine 3.24/edge 的 riscv64 仓库没有 mingw-w64），`build-template.sh` 随模板装入 CMake 工具链文件与 `guest/win7-check` 导入审计脚本。
+- 新增 `docs/WIN7-COMPAT.md`：Windows 7 的三条硬约束（运行时、API 可见性、导入表审计）、各语言可行性（C/C++ 可行、Rust 需 nightly + win7 target、Go ≥1.21 只支持 Win10+、.NET 无 riscv64 包），以及 VC-LTL5 / YY-Thunks 的取舍——VC-LTL5 需要 MSVC 工具链、MinGW 路线上不需要，只写进手册；YY-Thunks（MIT）通过 `objs` 形式内置，用来回填 `WaitOnAddress` 这类 Win8+ API。
 - 默认工作盘／模板容量 8 GiB → 16 GiB（`agent-vm.ini`、内置默认值与 `build-template.sh` 同步）。预置内容实测约 4.5 GiB，8 GiB 只剩约 3.5 GiB 工作区；容量是 raw 稀疏文件，不预占实际磁盘。
 - 修复 `build-template.sh` 的文件系统尺寸推导：ext4 按 `DISK_GIB*1024-1 MiB` 建立，而 sfdisk 实际创建的分区还要给备份 GPT 留出空间，差 1 MiB 导致来宾内核 `EXT4-fs: bad geometry` 直接 panic。现在读回真实分区起点与扇区数。
 - 模板写入标准 `/etc/network/interfaces`（lo + eth0 DHCP）。此前 `networking` 服务因缺文件失败，来宾没有地址；控制通道是宿主向来宾发起的，没有 DHCP 就没有 IP，`start` 会在 120 秒验证后失败。

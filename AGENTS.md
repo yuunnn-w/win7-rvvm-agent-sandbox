@@ -37,10 +37,12 @@ src/engine/rvvm.rs      唯一 RVVM FFI 生命周期所有者
 src/platform/           Win32/Unix 文件锁、稀疏和 TRIM
 csrc/rvvm_shim.c        RVVM 板卡、NVMe、串口和私有控制端口
  guest/agent-control    来宾 socket 枚举、控制与数据代理（唯一项目代理）
-```
+ guest/win7-check       对生成的 PE 做 Windows 7 导入审计（禁用 API/运行时清单与 build-win7.sh 保持一致）
+ image/build-mingw-chroot.sh 构建期生成 Debian riscv64 chroot，提供 mingw-w64 交叉链```
 
 `guest/agent-control` 是 root 系统服务，因为发现所有用户的 socket 和处理端口冲突需要它；它**不是 SSH 登录路径**。普通 SSH/SFTP 从来宾 sshd 直接进入 Linux，不经过该代理。
 
+来宾可以交叉编译 Windows 程序（chroot + MinGW-w64 + `win7-check`）。chroot 只在构建期出现，不提供任何服务或守护进程；Windows 目标的规则见 `docs/WIN7-COMPAT.md`。
 ## 验证
 
 ```sh

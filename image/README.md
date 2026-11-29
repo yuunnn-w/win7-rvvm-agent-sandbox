@@ -10,7 +10,9 @@
 
 2. 用 `scripts/build-kernel.sh` 得到内核 `Image`。
 3. 在可联网的 riscv64 构建来宾中运行 `provision-agent-dev.sh`，它会按 `agent-dev-packages.txt` 从 `AGENT_APK_REPOSITORY` 指向的受控快照安装，并把实际完整版本写入 `/etc/agent-packages.txt`。
-4. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，删除历史主机密钥，生成 raw sparse 模板。
+4. （可选，做 Windows 交叉编译时）在联网构建机上运行 `image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw"`，
+   它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 objs）。
+5. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，删除历史主机密钥，生成 raw sparse 模板。
 
 ```sh
 AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
