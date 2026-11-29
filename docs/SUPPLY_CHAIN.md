@@ -29,6 +29,25 @@ Rust 标准库构建依赖来自固定 rust-src。模板使用受控 Alpine 仓�
 `mirrors.tuna.tsinghua.edu.cn`，Rust 用 `rsproxy.cn`）；这些变量的取值与实测结果记录在
 `docs/VERIFICATION.md`。
 
+## 可复现性（实测，不是断言）
+
+同一份 rootfs、同一个内核 Image、同一个 HEAD 连做两次模板：
+
+- **已经确定的部分**：GPT 完全一致。证据是钉住分区 UUID 前后两次对照：之前第一处差异在第
+  528 字节（GPT 头的 CRC），之后第一处差异移到第 1049649 字节——前 1 MiB（含两份分区表）
+  已经没有差别。磁盘 label id、文件系统 UUID、ext4 `hash_seed`、所有文件的 mtime
+  （`SOURCE_DATE_EPOCH`/`E2FSPROGS_FAKE_TIME`）也都一致。
+- **仍然不一致的部分**：第一处差异在文件内偏移 1049649，即分区起始（1 MiB）+ 1073 ——
+  ext4 超级块的时间字段（`s_wtime`/`s_last_check` 区域）。`mkfs.ext4` 不接受把这些时间钉住的
+  参数，`tune2fs -T` 只改"上次检查时间"，所以**整张模板不是字节级可复现的**。
+- 结论：模板的**内容**可复现（同一 rootfs 得到同样的文件、同样的 UUID、同样的分区表），
+  整图 sha 会随构建时刻变化。要核对一份模板，用它的输入清单（`/etc/agent-packages.txt`、
+  `/etc/agent-chroot-packages.txt`、`/etc/agent-rust-toolchains.txt`）加逻辑容量，
+  而不是原始字节。
+- 作为对照：宿主程序 `agent-vm.exe` 在同一份源码上两次构建**字节完全相同**
+  （`c075f625…`，且跨两个提交都一致）——那才是发布产物按 sha 校验的依据。跨机器
+  （CI 与本地）不承诺字节一致：工具链与链接器环境不同。
+
 ## 已移除组件
 
 0.2.0 不再构建或链接 libssh2、mbedTLS，不再有 RVVM fail-closed TAP 补丁。SSH 服务由来宾 Alpine OpenSSH 包提供，宿主管理面不链接密码库。
