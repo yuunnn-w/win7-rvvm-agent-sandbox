@@ -115,6 +115,11 @@ cargo +nightly-2026-11-28 build --release \
   接了局域网，就应当只留密钥：在 `/etc/ssh/sshd_config.d/agent.conf` 里改为
   `PasswordAuthentication no` 并确认 `/root/.ssh/authorized_keys` 已有公钥，然后
   `/etc/init.d/sshd restart`。
+- **chroot 里没有包管理器可用**：`/opt/debian-mingw` 是构建期产物，apt 的下载缓存已在
+  构建结束时清空，运行期 `apt-get install` 会失败（也没有网络）。要在来宾里另建 chroot，
+  需要在构建模板时用 `debootstrap --make-tarball` 把基座缓存一并放进去，或保留 `.deb` 与
+  `apt` 缓存；这两条都会增加体积，默认不做。需要 glibc 生态的其他包时，正确做法是在
+  构建机上重新生成 chroot，而不是在断网来宾里安装。
 
 ## 5. 任意网络服务
 
