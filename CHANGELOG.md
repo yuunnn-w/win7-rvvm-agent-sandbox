@@ -18,6 +18,7 @@
 - 预置清单补 `e2fsprogs-extra`：Alpine 3.24 把 `resize2fs` 放在这个包里，而 `e2fsprogs` 里没有。真实启动证明没有它 `agent-growdisk` 会在 growpart 之后失败，磁盘扩容等于不可用。
 - 已知偏差：`--console stdio` 把 stdin 接到从固件开始的串口上，U-Boot 的 autoboot 会被输入打断并把命令当 U-Boot 命令解析。用串口做自动救援要等 Linux 起来后再输入，文档需说明。
 - Windows 路径回归：`Settings::portable_path` 在 `strip_prefix` 失败时用组件重拼路径，而 `current_exe()` 在 Windows 上返回 verbatim 形式（`\?\D:\...`），于是把 `D:/\/Code/...` 这种损坏值写进 `agent-vm.ini`，之后不带参数的 `ports`/`health`/`stop` 全部失败。现在只在该前缀下才转相对路径，否则原样保留；补了单元测试。
+- 修复优雅关机：`guest/agent-control` 之前执行 `sh -c "sync; poweroff"`，而 busybox 的 `poweroff` 在 `/sbin`（不在该服务的 PATH 里），`check=False` 又把失败吞掉，于是 `agent-vm stop` 只会等超时、来宾毫无动静。改为绝对路径 `/sbin/poweroff` 并把失败写进串口日志；宿主侧 `stop` 的等待预算 60s → 300s（模拟硬件上完整关机更久），超时信息改为提示可查 `health` 或强杀。
 - `ports` 在没有任何已发布服务时不再报 “read ports status …: No such file”：状态文件缺失按空列表处理（来宾还没枚举过 socket 是正常状态），并补了单元测试。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。

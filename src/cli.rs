@@ -353,12 +353,13 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
     let path = instance_option(cursor)?;
     let target = instance::read(&path)?;
     control::poweroff(target.control_port)?;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    // The guest is emulated: a full OpenRC shutdown plus writeback can take minutes.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
     while path.exists() {
         if std::time::Instant::now() >= deadline {
             return Err(Error::new(
                 ErrorCode::Timeout,
-                "guest shutdown was requested but the instance is still stopping",
+                "guest shutdown was requested but the VM is still stopping; check `health`, or kill the process to force it",
             ));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));

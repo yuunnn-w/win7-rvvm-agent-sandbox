@@ -286,12 +286,24 @@ def handle(stream):
     elif operation == "poweroff":
         send_ok(stream)
         stream.flush()
-        threading.Thread(
-            target=lambda: subprocess.run(["/bin/sh", "-c", "sync; poweroff"], check=False),
-            daemon=True,
-        ).start()
+        threading.Thread(target=power_off, daemon=True).start()
     else:
         raise ValueError("unknown control operation")
+
+
+def power_off():
+    # busybox poweroff is /sbin/poweroff, and /sbin is not on this service's PATH.
+    # The previous bare `poweroff` inside `sh -c` failed silently (check=False), so
+    # `agent-vm stop` never shut the guest down.
+    result = subprocess.run(
+        ["/bin/sh", "-c", "sync; /sbin/poweroff"], capture_output=True, text=True
+    )
+    if result.returncode != 0:
+        print(
+            f"agent-control: poweroff failed rc={result.returncode}: {result.stderr.strip()}",
+            file=sys.stderr,
+            flush=True,
+        )
 
 
 def client(stream):
