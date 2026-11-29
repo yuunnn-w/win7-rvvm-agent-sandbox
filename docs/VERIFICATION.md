@@ -72,6 +72,26 @@
 9. x86_64 的 musl 静态 C 路线缺 `crtbeginT.o/crtend.o/libgcc_eh.a`（Alpine 的 `libgcc-static` 只有共享变体）→ C/C++ 改走 glibc cross（实测可运行），musl sysroot 只保留给 Rust。
 10. 两次模板构想在第 528 字节（GPT 头 CRC）就分叉：`sfdisk` 每次随机生成**分区 UUID**。钉住之后前 1 MiB 完全一致，剩下的差异只在 ext4 超级块的时间字段（结论与验证方法见 `docs/SUPPLY_CHAIN.md`）。中途加的 `tune2fs -q -T` 是无效调用（tune2fs 没有 `-q`），它让打包在写文件系统之前就退出，于是出现过一次"两次构建字节一致"的假象——这正是必须用真实尺寸做对照的原因。
 
+### 未解决：`start` 偶发失败，后台 VM 在启动早期退出
+
+现象（本轮出现两次）：`start` 返回 `rc=7`，错误里是
+`background VM exited during startup: exit code 1 (unexpected exit status); last message: agent-vm: service running; ...`。
+子进程的启动日志只有 librvvm 的 staging 警告与 "service running"，没有 Rust panic；
+串口日志在 U-Boot 的 `Hit any key to stop autoboot:  2  1` 处**截断**，Linux 没有继续引导。
+
+已确认的事实：
+
+- 退出码 1 不来自本项目的任何返回路径（`run` 只会返回 0 或 130，错误码是 2-10），所以是子进程异常终止。
+- 两次都发生在"上一个 VM 被强杀（`taskkill /F`）后立刻 `start`"的场景里；被强杀的进程在 Windows 上
+  还会短暂持有文件句柄（同一时间 `rm` 那些工作盘报 `Device or resource busy`）。
+- 在没有被强杀残留的正常序列里（同一天多次），`start`→就绪 12 秒、端口发布、SSH、优雅关机都正常。
+
+结论：**没有复现到稳定的根因**，看起来与"前一个 VM 的文件句柄尚未释放"有关，但不能排除模拟器自身的
+启动竞态。为了能继续查，`start` 现在会把后台进程的 stderr 落到 `<instance>.start.log` 并在错误里
+给出退出码含义与最后一行诊断（见 `e8d5fbd`）。测试脚本一侧的对应处理是：强杀之后等 20 秒再启动。
+
+
+
 ### 环境限制（不是产品缺陷）
 
 - 这台 WSL2 使用 **mirrored 网络模式**。在这上面 `agent-vm-linux` 发布来宾的 22 时始终被拒：`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`——进程 uid 0、`CapEff=000001ffffffffff`、AppArmor 关闭，同时旧模板也一样失败，因此这不是本轮引入的回归，也没有继续在 WSL 上追。**同一份模板与同一个 PE 在 Windows 上发布、SSH、关机全部正常**，所以网络面的结论都以 Windows 为准。普通 Linux 宿主上要注意的仍然是同一条：绑定 <1024 的端口需要 root 或 `CAP_NET_BIND_SERVICE`。
