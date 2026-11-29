@@ -36,7 +36,11 @@ install -m 755 /tmp/agent-growdisk /usr/local/bin/agent-growdisk
 install -m 755 /tmp/agent-growdisk-openrc /etc/init.d/agent-growdisk
 install -m 644 /tmp/sshd-agent.conf /etc/ssh/sshd_config.d/agent.conf
 install -m 644 /tmp/agent-environment.sh /etc/profile.d/agent-environment.sh
-install -m 755 /tmp/agent-fstrim /etc/periodic/weekly/agent-fstrim
+install -m 755 /tmp/agent-fstrim /usr/local/bin/agent-fstrim
+install -m 755 /tmp/agent-chroot-prepare /usr/local/bin/agent-chroot-prepare
+install -m 755 /tmp/agent-cross /usr/local/bin/agent-cross
+install -m 755 /tmp/chroot-tool /usr/local/bin/chroot-tool
+install -m 755 /tmp/win7-check /usr/local/bin/win7-check
 for service in procfs sysfs devfs; do
     [ ! -f "/etc/init.d/$service" ] || rc-update add "$service" sysinit
 done

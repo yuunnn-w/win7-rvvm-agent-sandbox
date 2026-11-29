@@ -12,14 +12,12 @@ ROOTFS=${1:?usage: build-mingw-chroot.sh CHROOT_DIR [MIRROR]}
 MIRROR=${2:-http://deb.debian.org/debian/}
 SUITE=trixie
 # 默认只装 64 位目标；需要 32 位时 MINGW_I686=1（两套 runtime 各约 200 MB，别默认带上）。
+# 构建系统（make/cmake/ninja/pkg-config）不在这里装：来宾自己已经有 musl 原生的版本，
+# chroot 只负责提供 Alpine 仓库里没有的交叉编译器与其运行时库。
 CROSS_PACKAGES="
 gcc-mingw-w64-x86-64
 g++-mingw-w64-x86-64
 mingw-w64-tools
-cmake
-ninja-build
-pkg-config
-make
 "
 if [ "${MINGW_I686:-0}" = 1 ]; then
     CROSS_PACKAGES="$CROSS_PACKAGES gcc-mingw-w64-i686 g++-mingw-w64-i686"
@@ -71,6 +69,12 @@ fi
 
 # 审计线索：把 chroot 里的实际版本记录下来，随模板一起归档。
 chroot "$ROOTFS" /bin/sh -e -c "dpkg-query -W -f='\${binary:package} \${version}\n' > /etc/agent-chroot-packages.txt"
+tools='x86_64-w64-mingw32-gcc x86_64-w64-mingw32-g++ x86_64-w64-mingw32-ld x86_64-w64-mingw32-windres'
+if [ "${MINGW_I686:-0}" = 1 ]; then
+    tools="$tools i686-w64-mingw32-g++"
+fi
 echo "toolchain in $ROOTFS:"
-chroot "$ROOTFS" /bin/sh -c 'for t in x86_64-w64-mingw32-gcc i686-w64-mingw32-g++ cmake; do command -v "$t"; done'
+# 这里只验证 chroot 内部；来宾侧通过 /usr/local/bin/chroot-tool 的包装命令访问它。
+quoted=$(printf '%s ' $tools)
+chroot "$ROOTFS" /bin/sh -c "for t in $quoted; do command -v \"\$t\" || exit 1; done"
 printf 'prepared %s (%s, %s)\n' "$ROOTFS" "$SUITE" "$YY_MODE"

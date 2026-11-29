@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Make the host filesystem visible inside the cross-toolchain chroot at the same
+# absolute paths, so users keep one set of paths when they cross-compile.
+# Already-mounted paths are left alone; /etc/fstab prepares the three permanent ones.
+set -eu
+CHROOT=${AGENT_CHROOT:-/opt/debian-mingw}
+[ -d "$CHROOT" ] || { echo "no chroot at $CHROOT" >&2; exit 1; }
+
+bind_one() {
+    host=$1
+    [ -d "$host" ] || return 0
+    case "$host" in
+        "$CHROOT"|"$CHROOT"/*) return 0 ;;
+    esac
+    guest=$CHROOT$host
+    [ -e "$guest" ] || mkdir -p "$guest"
+    mountpoint -q "$guest" || mount --bind "$host" "$guest"
+}
+
+for path in /tmp /var/tmp /root /home; do
+    bind_one "$path"
+done
+# A project directory outside those paths is reached by building from inside it.
+bind_one "$(CDPATH= cd -- . && pwd)"

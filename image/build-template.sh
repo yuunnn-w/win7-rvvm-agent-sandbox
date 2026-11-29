@@ -26,7 +26,7 @@ rm -rf "$STAGE" "$PART"
 cp -a "$ROOTFS" "$STAGE"
 mkdir -p "$STAGE/boot/extlinux" "$STAGE/home/agent/.ssh" "$STAGE/root/.ssh" \
   "$STAGE/usr/local/bin" "$STAGE/etc/init.d" "$STAGE/etc/ssh/sshd_config.d" \
-  "$STAGE/etc/profile.d" "$STAGE/etc/periodic/weekly"
+  "$STAGE/etc/profile.d"
 install -m 755 "$ROOT/guest/agent-control" "$STAGE/usr/local/bin/agent-control"
 install -m 755 "$ROOT/guest/agent-control-openrc" "$STAGE/etc/init.d/agent-control"
 install -m 755 "$ROOT/guest/agent-growdisk" "$STAGE/usr/local/bin/agent-growdisk"
@@ -34,14 +34,26 @@ install -m 755 "$ROOT/guest/agent-growdisk-openrc" "$STAGE/etc/init.d/agent-grow
 install -m 755 "$ROOT/guest/agent-firstboot" "$STAGE/etc/init.d/agent-firstboot"
 install -m 644 "$ROOT/guest/sshd-agent.conf" "$STAGE/etc/ssh/sshd_config.d/agent.conf"
 install -m 644 "$ROOT/guest/agent-environment.sh" "$STAGE/etc/profile.d/agent-environment.sh"
-install -m 755 "$ROOT/guest/agent-fstrim" "$STAGE/etc/periodic/weekly/agent-fstrim"
+install -m 755 "$ROOT/guest/agent-fstrim" "$STAGE/usr/local/bin/agent-fstrim"
 install -m 755 "$ROOT/guest/win7-check" "$STAGE/usr/local/bin/win7-check"
+install -m 755 "$ROOT/guest/agent-chroot-prepare" "$STAGE/usr/local/bin/agent-chroot-prepare"
+install -m 755 "$ROOT/guest/agent-cross" "$STAGE/usr/local/bin/agent-cross"
+install -m 755 "$ROOT/guest/chroot-tool" "$STAGE/usr/local/bin/chroot-tool"
+CHROOT_BINDS=
 # The mingw chroot (when the builder prepared one) carries the Windows cross toolchain.
+# Its binaries are glibc programs and this rootfs is musl, so they are reached through
+# chroot(1) — a wrapper that keeps the ordinary command names for users and CMake.
 if [ -d "$STAGE/opt/debian-mingw/usr/bin" ]; then
     mkdir -p "$STAGE/opt/mingw"
     install -m 644 "$ROOT/image/mingw/toolchain-x86_64-w64-mingw32.cmake"         "$STAGE/opt/mingw/toolchain-x86_64-w64-mingw32.cmake"
-    for tool in gcc g++ objdump; do
-        ln -sf "/opt/debian-mingw/usr/bin/x86_64-w64-mingw32-$tool" "$STAGE/usr/local/bin/x86_64-w64-mingw32-$tool" 2>/dev/null
+    for tool in gcc g++ ar ranlib strip objdump nm size windres dlltool; do
+        ln -sf chroot-tool "$STAGE/usr/local/bin/x86_64-w64-mingw32-$tool"
+    done
+    # The chroot sees host files at the same absolute paths (agent-chroot-prepare).
+    for path in /tmp /home /root; do
+        mkdir -p "$STAGE/opt/debian-mingw$path"
+        CHROOT_BINDS="$CHROOT_BINDS$path /opt/debian-mingw$path none bind,nofail 0 0
+"
     done
 fi
 cp "$KERNEL" "$STAGE/boot/Image"
@@ -52,11 +64,17 @@ TIMEOUT 10
 LABEL agent
   MENU LABEL Agent Linux
   LINUX /boot/Image
-  APPEND root=/dev/nvme0n1p1 rw console=ttyS0
+  APPEND root=/dev/nvme0n1p1 rw rootflags=discard console=ttyS0
 EOF
 cat > "$STAGE/etc/fstab" <<'EOF'
 /dev/nvme0n1p1 / ext4 rw,relatime,discard 0 1
 EOF
+# The kernel mounts root itself, so the discard option has to come from the command
+# line; the fstab entry covers remounts, fsck ordering and a root that is re-mounted
+# by hand. The chroot binds are static mounts, not a service: no daemon, no wakeups.
+if [ -n "$CHROOT_BINDS" ]; then
+    printf '%s' "$CHROOT_BINDS" >> "$STAGE/etc/fstab"
+fi
 # RVVM's user-mode NAT runs a DHCP server on its own subnet, so the guest configures
 # the single emulated NIC the normal way. Without this file OpenRC's networking service
 # fails, the guest has no address, and the host can never verify the control channel.

@@ -1,3 +1,8 @@
 #!/bin/sh
-# Online discard handles normal deletes; this catches historical or unaligned ranges.
-fstrim -v / >/var/log/agent-fstrim.log 2>&1
+# SPDX-License-Identifier: GPL-3.0-only
+# Deep reclaim of free space for the host: the root filesystem is mounted with
+# discard, so ordinary deletes already reach the host; this one passes the whole
+# allocation map at once and is worth running by hand after a big cleanup.
+# It is not scheduled and starts no service.
+set -eu
+fstrim -v /

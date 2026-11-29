@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# Open a shell in the Debian chroot that carries the Windows cross toolchain.
+# The chroot is build-time content: it runs no service and starts no daemon.
+set -eu
+CHROOT=${AGENT_CHROOT:-/opt/debian-mingw}
+[ -x "$CHROOT/usr/bin/x86_64-w64-mingw32-gcc" ] || {
+    echo "this template has no cross toolchain chroot at $CHROOT" >&2
+    exit 1
+}
+agent-chroot-prepare "$CHROOT"
+release=$CHROOT/etc/debian_release
+[ -f "$release" ] || release=$CHROOT/etc/deb.debian.org
+printf 'cross toolchain chroot (%s)\nhost paths are visible; exit returns to the guest\n' \
+    "$(cat "$release" 2>/dev/null || echo unknown)"
+exec chroot "$CHROOT" /bin/bash -l

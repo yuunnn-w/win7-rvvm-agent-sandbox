@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-only
+# 交叉工具链 chroot 的入口包装。安装在 /usr/local/bin 下并以自己的名字选择程序
+# （例如 x86_64-w64-mingw32-gcc），因此用户和 CMake/Rust 都只看到普通命令名。
+# chroot 里的可执行文件是 glibc 的，来宾是 musl，不能直接 exec —— 必须 chroot 进去。
+set -eu
+CHROOT=${AGENT_CHROOT:-/opt/debian-mingw}
+tool=${0##*/}
+[ -x "$CHROOT/usr/bin/$tool" ] || {
+    echo "$tool: no such program in $CHROOT" >&2
+    exit 127
+}
+# 挂载失败（非 root、已挂载）不影响 /etc/fstab 预先准备好的那几条。
+agent-chroot-prepare "$CHROOT" 2>/dev/null || true
+exec chroot "$CHROOT" "/usr/bin/$tool" "$@"
