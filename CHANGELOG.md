@@ -40,6 +40,17 @@
 - 明确不做：32 位 Windows 目标（`MINGW_I686=1` 可自建）、嵌入式/裸机交叉链、chroot 内的构建系统重复安装。
 - 新增 `docs/CROSS-BUILD.md`（三条产出路线的用法与边界）与 `docs/adr/`（内核线、发行版、默认容量、端口冲突语义、交叉工具链分层）；`.gitattributes` 固定所有文本为 LF，避免 CRLF 脚本在 Linux 构建机上报 `Illegal option -\r`。
 
+实测中暴露并修复的缺陷（每一条都是真的跑起来才看见的）：
+
+- `build-mingw-chroot.sh` 要求 chroot 目录**先存在**，而它自己的用法是在 rootfs 里新建这个目录；改成创建叶子目录，同时仍然拒绝非空且不是 Debian 目标的目录。
+- CMake 工具链文件指向 `/opt/debian-mingw/usr/bin/...`：那是 glibc 程序，musl 来宾执行不了。现在解析到 `/usr/local/bin` 的包装命令，cmake 在来宾本地跑，只有编译器进 chroot。
+- `build-x86-linux-sysroot.sh` 四处：包版本查询的 sed 区间写坏（`unexpected ','`，表现为"仓库里没有 musl-dev"）；`-isystem` 里烘焙的是构建机路径而不是来宾路径；Debian 索引的 `Filename:` 字段取错列（差一个字符，URL 带上前导空格）；别名循环把包装命令链接到自己（`cc → cc`），产生自指符号链接。
+- Rust 预置：Alpine 的 `rustup` 包只装 `rustup-init`，脚本却找 `rustup`；rust 的组件包是 rust-installer bundle，手工解包得到的是 `rustc/`、`cargo/` 并列的目录而不是工具链布局（来宾里 `rustc` 起不来）；`install.sh` 的参数是 `--prefix=`，没有 `--disable-sudo`；rustup 的记账文件（channel 与组件列表）不写，`rustup target list` 会报 "missing manifest"；让 rustup `default` 一个它不认识的目录会让它重新下载一遍；最后，shim 是指向 `/usr/bin/rustup-init` 的**只在来宾内可解析**的符号链接，构建机上 `os.path.exists` 为假，导致包装命令一个都没生成——来宾里 `cargo` 仍是发行版的 1.96（这条是在 Windows 真机上跑出来才发现的）。
+- `provision-agent-dev.sh` 结尾清空 `/tmp`，所以预置脚本必须放在 `/root/`（文档里原来写的是 `/tmp`）。
+- `platform::existing_ancestor`：`--disk work.img` 这种不带目录的相对路径失败并报出一个空路径。Rust 对单组件路径的 `parent()` 返回 `Some("")`，所以调用方的 `unwrap_or_else(".")` 永远不生效。两处重复实现合并成一个平台无关的函数并补了测试（Linux 真机跑出来的）。
+- Win7 导入审计把 Vista/2000 就有的 API（`CreateWaitableTimerExW`、`GetSystemPowerInformation`）当成了 Win8+：CI 的 win7-pe 门禁因此拒绝了一个完全合法的 PE。审计与构建门禁现在用同一份清单。
+
+
 ## 0.2.0 — 2026-11-29
 
 纯虚拟机架构改造，命令行不兼容 0.1.0 的 Agent 管理接口。
