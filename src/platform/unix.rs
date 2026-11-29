@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{Error, Result};
+use crate::platform::existing_ancestor;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub fn allocated_size(path: &Path) -> Result<u64> {
     use std::os::unix::fs::MetadataExt;
@@ -69,19 +70,4 @@ pub fn make_sparse(_file: &File) -> Result<()> {
 
 pub fn preflight_host(_path: &Path) -> Result<()> {
     Ok(())
-}
-
-fn existing_ancestor(path: &Path) -> Result<PathBuf> {
-    let mut current = path;
-    loop {
-        if current.exists() {
-            return Ok(current.to_path_buf());
-        }
-        current = current.parent().ok_or_else(|| {
-            Error::new(
-                crate::error::ErrorCode::Configuration,
-                format!("no existing ancestor for {}", path.display()),
-            )
-        })?;
-    }
 }

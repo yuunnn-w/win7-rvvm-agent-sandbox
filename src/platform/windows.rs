@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{Error, ErrorCode, Result};
+use crate::platform::existing_ancestor;
 use std::fs::File;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::AsRawHandle;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 unsafe extern "system" {
     fn GetDiskFreeSpaceExW(
@@ -202,17 +203,4 @@ pub fn preflight_host(path: &Path) -> Result<()> {
     Ok(())
 }
 
-fn existing_ancestor(path: &Path) -> Result<PathBuf> {
-    let mut current = path;
-    loop {
-        if current.exists() {
-            return Ok(current.to_path_buf());
-        }
-        current = current.parent().ok_or_else(|| {
-            Error::new(
-                ErrorCode::Configuration,
-                format!("no existing ancestor for {}", path.display()),
-            )
-        })?;
-    }
-}
+

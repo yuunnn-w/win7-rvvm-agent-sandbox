@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std::path::{Path, PathBuf};
+
+use crate::error::{Error, ErrorCode, Result};
+
 mod lock;
 
 #[cfg(unix)]
@@ -12,6 +16,57 @@ pub use lock::{lock_path, DiskLock};
 pub use unix::{allocated_size, available_space, make_sparse, preflight_host};
 #[cfg(windows)]
 pub use windows::{allocated_size, available_space, make_sparse, preflight_host, replace_file};
+
+/// The nearest existing path at or above `path`.
+///
+/// Both platforms need this before asking the filesystem about free space or the
+/// volume of a file that does not exist yet. A bare name ("work.img") has no
+/// directory component, and its ancestor is the current directory — not an error.
+pub(crate) fn existing_ancestor(path: &Path) -> Result<PathBuf> {
+    let mut current = path;
+    loop {
+        if current.as_os_str().is_empty() {
+            return std::env::current_dir()
+                .map_err(|error| Error::io("resolve current directory", error));
+        }
+        if current.exists() {
+            return Ok(current.to_path_buf());
+        }
+        current = match current.parent() {
+            Some(parent) => parent,
+            None => {
+                return Err(Error::new(
+                    ErrorCode::Configuration,
+                    format!("no existing ancestor for {}", path.display()),
+                ))
+            }
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::existing_ancestor;
+    use std::path::Path;
+
+    #[test]
+    fn bare_name_falls_back_to_the_current_directory() {
+        let expected = std::env::current_dir().expect("current directory");
+        assert_eq!(existing_ancestor(Path::new("work.img")).expect("ancestor"), expected);
+    }
+
+    #[test]
+    fn missing_directories_walk_up_to_the_nearest_existing_one() {
+        let root = std::env::temp_dir().join(format!(
+            "agent-vm-ancestor-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("create temp root");
+        let deep = root.join("a").join("b").join("file.img");
+        assert_eq!(existing_ancestor(&deep).expect("ancestor"), root);
+        std::fs::remove_dir_all(&root).expect("remove temp root");
+    }
+}
 
 #[cfg(unix)]
 pub fn replace_file(
