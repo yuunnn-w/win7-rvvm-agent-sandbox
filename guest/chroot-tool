@@ -17,5 +17,8 @@ agent-chroot-prepare "$CHROOT" 2>/dev/null || true
 # chroot(1) 只换根，不改当前目录的路径解析：换根之后 cwd 在新根里可能根本没有名字，
 # 于是所有相对参数都会变成 "No such file or directory"（实测 cc1 报错就是它）。
 # 按路径重新进入同一个目录 —— 前提是它被 bind 进去了（上面那条）。
-exec chroot "$CHROOT" /bin/sh -c 'cd "$1" || { echo "$0: cannot enter $1 inside the chroot" >&2; exit 1; }; shift; exec "$1" "$@"' \
+# 参数位置：$0=工具名，$1=要进入的目录，其后是 chroot 里的程序与用户的参数。
+# shift 掉目录之后 "$@" 的第一个元素就是程序本身 —— 不能再单独取 "$1"，
+# 否则会把程序名当成输入文件传给编译器（表现为 ld: unknown architecture of input file）。
+exec chroot "$CHROOT" /bin/sh -c 'cd "$1" || { echo "'"${0##*/}"': cannot enter $1 inside the chroot" >&2; exit 1; }; shift; exec "$@"' \
     "$tool" "$PWD" "/usr/bin/$tool" "$@"
