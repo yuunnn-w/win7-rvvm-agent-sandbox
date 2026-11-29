@@ -134,13 +134,9 @@ for flavour in $FLAVOURS; do
         musl) prefix=x86_64-linux-musl ;;
         gnu) prefix=x86_64-linux-gnu ;;
     esac
-    for alias in gcc g++ cc c++; do
-        case "$alias" in
-            'g++'|'c++') target="$prefix-c++" ;;
-            *) target="$prefix-cc" ;;
-        esac
-        ln -sf "$target" "$ROOTFS/usr/local/bin/$prefix-$alias"
-    done
+    # 只有两个真实包装命令（-cc / -c++）；gcc/g++ 是给习惯用它们的人准备的别名。
+    ln -sf "$prefix-cc" "$ROOTFS/usr/local/bin/$prefix-gcc"
+    ln -sf "$prefix-c++" "$ROOTFS/usr/local/bin/$prefix-g++"
     # CMake 只需要知道编译器；包装命令已经把 target/sysroot 固定好了。
     cat > "$ROOTFS/opt/x86_64-linux-toolchain-$flavour.cmake" <<CMK
 set(CMAKE_SYSTEM_NAME Linux)
