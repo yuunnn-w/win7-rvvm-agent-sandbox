@@ -22,7 +22,7 @@
 - Windows 路径回归：`Settings::portable_path` 在 `strip_prefix` 失败时用组件重拼路径，而 `current_exe()` 在 Windows 上返回 verbatim 形式（`\?\D:\...`），于是把 `D:/\/Code/...` 这种损坏值写进 `agent-vm.ini`，之后不带参数的 `ports`/`health`/`stop` 全部失败。现在只在该前缀下才转相对路径，否则原样保留；补了单元测试。
 - 改变宿主端口冲突的处理：不再停止来宾侧的服务。之前一旦宿主 22 被占用，来宾 sshd 会被停掉，端口此后再也无法发布，等于把进入虚拟机的唯一入口永久关掉；Windows 上这还会被上一个 VM 的 TIME_WAIT 触发。现在只记录冲突并持续重试绑定，`ports` 显示 `host-port-conflict-retrying`，腾出端口后自动接上。
 - `stop` 的等待预算 300s → 600s：实测装载完整预置工具链的来宾在 12 核宿主上关机约 3 分钟（`reboot: Power down` 出现在 t=276s），真实 Win7 更慢。
-- 修复优雅关机：`guest/agent-control` 之前执行 `sh -c "sync; poweroff"`，而 busybox 的 `poweroff` 在 `/sbin`（不在该服务的 PATH 里），`check=False` 又把失败吞掉，于是 `agent-vm stop` 只会等超时、来宾毫无动静。改为绝对路径 `/sbin/poweroff` 并把失败写进串口日志；宿主侧 `stop` 的等待预算 60s → 300s（模拟硬件上完整关机更久），超时信息改为提示可查 `health` 或强杀。
+- 修复优雅关机：`guest/agent-control` 之前执行 `sh -c "sync; poweroff"`，而 busybox 的 `poweroff` 在 `/sbin`（不在该服务的 PATH 里），`check=False` 又把失败吞掉，于是 `agent-vm stop` 只会等超时、来宾毫无动静。改为绝对路径 `/sbin/poweroff` 并把失败写进串口日志；宿主侧 `stop` 的等待预算 60s → 300s（模拟硬件上完整关机更久），超时信息改为提示可查 `health` 或强杀。⚠️ 这条当时并没有真的让 `stop` 生效：同一个分支里还有 `stream.flush()`（socket 没有该方法），请求在应答后就中止了；真正的修复在下面的增补里。
 - `ports` 在没有任何已发布服务时不再报 “read ports status …: No such file”：状态文件缺失按空列表处理（来宾还没枚举过 socket 是正常状态），并补了单元测试。
 - `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
 - core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。

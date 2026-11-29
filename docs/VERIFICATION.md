@@ -193,6 +193,7 @@ threading.Thread(...)     # 永远到不了
 未通过 / 待排查：
 
 - **优雅关机已打通**（`ba2e092` + `1960c0c` + `329b458`）：`agent-vm stop` 在 138 秒内返回 `stopped=true`，串口依次出现 `The system is going down NOW!` → `Requesting system poweroff` → `reboot: Power down`，VM 进程退出、实例记录清理干净。之前的"完全不动"由两件事叠加：来宾代理调用了 PATH 之外的 `poweroff` 且失败被吞；以及宿主端口冲突把来宾 sshd/服务停掉导致后续判断全部失真。实测关机需要 ~3 分钟（12 核宿主），等待预算提高到 600 秒并在文档里写清。
+  ⚠️ **这一条已在 0.3.0 增补里更正**：`guest/agent-control` 的 poweroff 分支里有 `stream.flush()`（socket 没有这个方法），请求从来宾代理那里返回 `{"ok":true}` 之后就中止了，控制通道从未真正触发过关机。当时观察到的关机来自同期直接在来宾里执行 `/sbin/poweroff` 的调试脚本。修复与证据见上文"已定位并修复：`stop` 应答了，但来宾不关机"。
 - **已发布端口的连接立刻断开**的根因是 Windows 特有的 socket 语义：监听套接字设为非阻塞后 `accept()` 返回的连接也继承非阻塞，`io::copy` 立刻以 WouldBlock 结束（Linux 不继承，所以同一代码在 WSL 正常）。修复是把这些连接改回阻塞模式（`329b458`）。修复后：带内置公钥的 root SSH 登录成功、来宾内 `gcc` 编译运行 `c-ok`、`go run` 输出 `go-ok`、来宾 `python3 -m http.server 8831` 被自动发布且宿主 `curl` 得到 200、`ports` 同时列出 22 与 8831。
 - **端口冲突不再破坏来宾**：`1960c0c` 起，宿主端口占用只记录为 `host-port-conflict-retrying` 并每两秒重试绑定，不再停止来宾服务（旧行为会让 22 永久不可发布，也就失去了进入虚拟机的唯一入口）。Linux 集成测试改为断言"冲突期间来宾服务存活、宿主端口空出后自动发布"。
 - 一次 `start` 遇到过 U-Boot 停在 `Hit any key to stop autoboot` 而不继续引导（串口日志只有 78 行，来宾未启动，`stop` 因此报无控制通道）。未能稳定复现，怀疑与后台进程的 stdin 指向 NUL 时固件控制台读到幻影按键有关；处理方向是给非交互启动禁用串口输入或延长引导延迟。同时 `329b458`/`ecbffc0` 保证未通过验证的 `start` 不再留下无人管理的僵尸 VM。
