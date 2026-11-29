@@ -6,7 +6,10 @@
 set -eu
 CHROOT=${AGENT_CHROOT:-/opt/debian-mingw}
 tool=${0##*/}
-[ -x "$CHROOT/usr/bin/$tool" ] || {
+# Debian's cross drivers are symlinks to absolute paths inside the chroot
+# (/usr/bin/x86_64-w64-mingw32-gcc → …-posix), so from the guest's own filesystem
+# they look dangling. Ask inside the chroot instead of testing the path here.
+chroot "$CHROOT" test -x "/usr/bin/$tool" || {
     echo "$tool: no such program in $CHROOT" >&2
     exit 127
 }

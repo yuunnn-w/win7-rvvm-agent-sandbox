@@ -32,9 +32,10 @@
 ### 0.3.0 增补（2026-11-30）：把"断网开发主机"真正补全
 
 - 内核从 6.18.62 升到 6.18.65（同一 LTS 线的最新点版本，SHA 与 `docs/SUPPLY_CHAIN.md` 同步）；`scripts/build-kernel.sh` 支持 `AGENT_LINUX_MIRROR`，下载一律按 SHA-256 校验，主机只是偏好。
+- 预置清单补上 `qemu-x86_64`（用户态 x86_64 模拟）：交叉编译出来的 x86_64 程序可以直接在来宾里自检。
 - 预置清单补上缺的调试与分析能力：`gdb`、`lldb`、`valgrind`、`bpftrace`、`cppcheck`、`bear`、`doxygen`、`graphviz`、`cloc`；`php83`→`php84`（Alpine 3.24 把 CLI 放进 `php84` 包里，没有 `php84-cli`）；数据栈补 `R`/`R-mathlib`/`gnuplot`/`py3-pandas`；`rustup` 装进镜像。全部只安装、不 enable，没有新增常驻进程。
 - 修复 Windows 交叉链在来宾里根本不可用的问题：chroot 里是 glibc 程序，来宾是 musl，旧的 `/usr/local/bin` 软链接无法 exec。现在由 `guest/chroot-tool` 按 `$0` 包装、`guest/agent-chroot-prepare` 把宿主目录以同一路径 bind 进 chroot，`guest/agent-cross` 直接进 chroot。chroot 只留交叉编译器，构建系统用来宾原生的 make/cmake/ninja。
-- 新增 x86_64 Linux 交叉编译：`image/build-x86-linux-sysroot.sh` 解出 musl（静态，产物在任何 x86_64 Linux 上直接跑）与 glibc 两套 sysroot，用来宾自带的 clang22/lld22 编译，并安装 `x86_64-linux-{musl,gnu}-gcc/g++` 包装命令与两份 CMake 工具链文件。选这条路线的原因：Alpine 3.24 与 Debian trixie 的 riscv64 归档都不提供 x86-64 的交叉 gcc。
+- 新增 x86_64 Linux 交叉编译：`image/build-x86-linux-sysroot.sh` 解出 Debian 的 `*-amd64-cross` glibc sysroot（C/C++，包装命令默认 `-fuse-ld=lld -static`）与 Alpine x86_64 的 musl sysroot（只作为 Rust musl 目标的链接驱动），安装 `x86_64-linux-{gnu,musl}-gcc/g++` 包装命令与两份 CMake 工具链文件。选这条路线的原因：Alpine 3.24 与 Debian trixie 的 riscv64 归档都不提供 x86-64 的交叉 gcc；实测产物直接在任何 x86_64 Linux 上运行。
 - 新增 `image/preseed-rustup.py`：构建期预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写 `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令，使非登录的 `ssh host cargo ...` 也能用。预置内容记录在 `/etc/agent-rust-toolchains.txt`。
 - 空间回收：根挂载现在带 `rootflags=discard`（内核命令行）＋ fstab `discard`，删除文件即把空洞归还宿主；`guest/agent-fstrim` 从"每周脚本"改成显式命令——之前的写法依赖未启用的 `crond`，永远不会执行。
 - 明确不做：32 位 Windows 目标（`MINGW_I686=1` 可自建）、嵌入式/裸机交叉链、chroot 内的构建系统重复安装。

@@ -14,9 +14,10 @@
    它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（默认只有 x86-64；
    `MINGW_I686=1` 才加 32 位。`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 none，
    理由见 `docs/WIN7-COMPAT.md`）。
-5. （做 x86_64 Linux 交叉编译时）运行 `image/build-x86-linux-sysroot.sh "$ROOTFS" musl gnu`：
-   解出 Alpine x86_64 的 musl sysroot 与 Debian 的 amd64-cross glibc sysroot，并安装
-   `x86_64-linux-{musl,gnu}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
+5. （做 x86_64 Linux 交叉编译时）运行 `image/build-x86-linux-sysroot.sh "$ROOTFS"`：
+   解出 Debian 的 amd64-cross glibc sysroot（C/C++ 用，包装命令默认 `-fuse-ld=lld -static`）
+   与 Alpine x86_64 的 musl sysroot（只给 Rust 的 musl 目标当链接驱动），并安装
+   `x86_64-linux-{gnu,musl}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
    clang22/lld22 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
 6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）在**构建机**上运行
    `python3 image/preseed-rustup.py "$ROOTFS"`：下载并解包 stable 与钉住的 nightly

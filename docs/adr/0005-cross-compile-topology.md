@@ -24,11 +24,16 @@
    `guest/agent-chroot-prepare` 把宿主目录以同一路径 bind 进 chroot，
    所以 `x86_64-w64-mingw32-gcc /home/agent/app/hello.c` 这样的用法是普通的。
    `agent-cross` 打开 chroot 本身（需要 apt/deb 生态时用）。
-2. **x86_64 Linux 目标**：`image/build-x86-linux-sysroot.sh` 解出两套 sysroot：
+2. **x86_64 Linux 目标**：`image/build-x86-linux-sysroot.sh` 解出
+   `/opt/sysroot-x86_64-linux-gnu`（Debian trixie 的 `libc6-dev-amd64-cross`、
+   `libgcc/libstdc++-14-dev-amd64-cross`、`linux-libc-dev-amd64-cross`、
+   `libc6-amd64-cross`，约 70 MB）；包装命令默认 `-fuse-ld=lld -static`，实测 C 与
+   C++ 产物直接在 x86_64 Linux 上运行。另外解出
    `/opt/sysroot-x86_64-linux-musl`（Alpine x86_64 的 musl-dev/musl/linux-headers/
-   libstdc++-dev，约 10 MB，包装命令默认 `-static`，产物在任何 x86_64 Linux 上直接跑）
-   与 `/opt/sysroot-x86_64-linux-gnu`（Debian 的 `*-amd64-cross` 运行时，约 40 MB，
-   用于必须 glibc 的场合）。编译器就是来宾自己的 clang/lld。
+   libstdc++-dev/libgcc-static，约 47 MB）**只用于 Rust 的 musl 目标**：Rust 自带
+   crt 对象所以这条能链；纯 C 走它会缺 `crtbeginT.o/crtend.o/libgcc_eh.a`
+   （Alpine 的 `libgcc-static` 只有共享变体，补齐要拉 57 MB 的整个 gcc）。
+   编译器就是来宾自己的 clang/lld。
 3. **Rust**：`image/preseed-rustup.py` 预置 stable 与钉住的 nightly（含 `rust-src`）
    以及 Windows/x86_64-Linux 目标 std；`/usr/local/bin` 下放包装命令，非登录的
    `ssh host cargo ...` 也能用。Win7 用 `x86_64-win7-windows-gnu` + `-Z build-std`，

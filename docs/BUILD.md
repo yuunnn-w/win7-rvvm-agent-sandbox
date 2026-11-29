@@ -55,9 +55,9 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 # Windows：Debian trixie riscv64 chroot + mingw-w64（Alpine 的 riscv64 仓库没有它）
 image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw" \
   https://mirrors.tuna.tsinghua.edu.cn/debian/
-# x86_64 Linux：解出 musl 与 glibc 两套 sysroot，编译器用来宾自带的 clang/lld
+# x86_64 Linux：glibc cross sysroot 给 C/C++（默认 -static），musl sysroot 只给 Rust 当链接驱动
 AGENT_DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian/ \
-  image/build-x86-linux-sysroot.sh "$ROOTFS" musl gnu
+  image/build-x86-linux-sysroot.sh "$ROOTFS"
 # Rust：预置 stable 与钉住的 nightly（含 rust-src）+ Windows/x86_64-Linux 目标 std
 #   在构建机上下载与解包（模拟环境里解几百 MB 只有约 25 MiB/min），
 #   chroot 里只跑不需要网络的 rustup 记账步骤
