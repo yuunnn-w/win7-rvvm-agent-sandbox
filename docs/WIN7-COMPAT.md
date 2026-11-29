@@ -45,11 +45,10 @@ x86_64 Linux 目标不走 chroot：那条路线用来宾自带的 clang/lld 加�
 两条路线的对照与示例见 `docs/CROSS-BUILD.md`。
 
 ## 3. 各语言能不能产出 Win7 程序
-
 | 语言 | 结论 | 做法 |
 |---|---|---|
 | C / C++ | ✅ | 上面的 MinGW-w64 交叉链 + §1 三条 |
-| Rust | ⚠️ 需要 nightly | 上游 `x86_64-pc-windows-*` 的预编译 std 会用到 Win8+ API。本项目的 PE 就是用 `x86_64-win7-windows-gnu` + `-Z build-std=std,panic_abort` 造的，这套只存在于 nightly。来宾里预置 stable 1.96，要复制这个做法需要预置 nightly + `rust-src`（`rustup` 已在清单里，构建期预热） |
+| Rust | ✅ 走 tier-3 的 win7 目标 | 实测（0.3.0，来宾内）：`cargo build --target x86_64-pc-windows-gnu` 能编译链接，但产物导入 `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll`/`GetSystemTimePreciseAsFileTime`/`ProcessPrng` —— 全是 Win8+，`win7-check` 会判 NOT-Win7。所以 Win7 必须用 `x86_64-win7-windows-gnu` + `-Z build-std=std,panic_abort`（本项目的 PE 就是这么造的）。镜像里预置了 stable 1.100.1 与钉住的 `nightly-2026-11-28`（含 `rust-src`），两条路离线都可用；`+nightly` 只在需要 build-std 时用 |
 | Go | ❌ | Go 1.21 起官方只支持 Windows 10+（见 Go wiki 的 Minimum Requirements），1.26 产出的 exe 在 Win7 上不能保证运行。要 Win7 只能 Go ≤1.20，而 riscv64 仓库里没有该版本 |
 | C#/.NET | ❌ | riscv64 无 dotnet 包 |
 | 在 VM 里运行 .exe 做测试 | ❌ 不实际 | riscv64 上跑 x86 Windows 程序需要用户态 x86 模拟器 + wine，Alpine riscv64 没有 wine 包。验证靠 `win7-check` + 真机测试 |

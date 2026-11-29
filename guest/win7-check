@@ -29,10 +29,12 @@ for exe in "$@"; do
     problems=
     [ -z "$bad_dlls" ] || problems="$problems runtime-dlls{$bad_dlls}"
     [ -z "$bad_apis" ] || problems="$problems win8-apis{$bad_apis}"
-    case "$major.$minor" in
-        6.0|6.1|6.2|6.3|'') ;;
-        *) [ -n "$major" ] && problems="$problems subsystem{$major.$minor}" ;;
-    esac
+    # A subsystem version *below* 6.x claims an older Windows and still runs on 7;
+    # only anything above 6.3 asks for more than Win7. Compare as numbers, not names.
+    if [ -n "$major" ]; then
+        need=$((10#${major:-0} * 10 + 10#${minor:-0}))
+        [ "$need" -gt 63 ] && problems="$problems subsystem{$major.$minor}"
+    fi
     if [ -n "$problems" ]; then
         echo "NOT-Win7:$problems"
         status=1
