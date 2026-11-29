@@ -111,13 +111,31 @@
 - 不是资源限制：`Threads: 3`、`threads-max 15957`、`ulimit -u 7978`。
 
 定位手段：把 `strace -f -e trace=clone,execve,wait4,reboot` 挂到来宾代理上，再从宿主的私有控制端口
-直接发一帧 `{"op":"poweroff"}`。应答回来了（`{"ok":true}`），线程确实被创建了（一串
-`clone(...) = 7xx`），但**没有任何 `execve`，也没有 `reboot` 系统调用**——也就是说那个 daemon 线程的
-函数体根本没执行。请求死在"已应答"和"已执行"之间。
+直接发一帧 `{"op":"poweroff"}`。应答回来了（`{"ok":true}`），但**没有任何 `execve`，也没有 `reboot`
+系统调用**——动作根本没开始。（trace 里那一串 `clone(...) = 7xx` 只是每个控制连接自己的处理线程。）
 
-修复：关机命令改为在**收到请求的那个连接里直接起**（`subprocess.Popen`，不等待），日志移到动作之后、
-并且写成尽力而为（控制台不排空也不能挡住关机）；`tests/test_guest.py` 加了一条断言"效果"而不是"应答"
-的回归测试（`AGENT_CONTROL_POWEROFF` 可换成桩命令，测试不会真关机）。
+根因在同一条连接上读**第二帧**就现形了：
+
+```python
+send_ok(stream)
+stream.flush()            # socket 没有 flush 方法
+threading.Thread(...)     # 永远到不了
+```
+
+`stream` 是 socket，**socket 对象没有 `flush`**，所以这里抛 `AttributeError`；它被连接处理的外层捕获，
+作为第二帧 `{"ok": false, "error": "'socket' object has no attribute 'flush'"}` 发回——而宿主读完
+第一帧的 `{"ok":true}` 就不再看了。于是请求"成功"、动作从未发生、日志一行都没有。在 Linux 上直接运行
+同一个代理能复现完全相同的两帧，与 Python 版本无关。
+
+修复分三层：删掉那句不存在的 flush（`send_json` 用 `sendall`，字节已经交给内核，本来就不需要 flush）；
+关机命令改为在**收到请求的那个连接里直接起**（`subprocess.Popen`，不等待，也不依赖 daemon 线程）；
+日志移到动作之后、并且尽力而为（控制台不排空也不能挡住关机）。`tests/test_guest.py` 加了一条断言
+"效果"而不是"应答"的回归测试（`AGENT_CONTROL_POWEROFF` 换成桩命令，测试不会真关机）。
+
+**更正早期记录**：之前写的"优雅关机已打通：`stop` rc=0、220 秒、串口出现完整关机序列"用这份代码
+不可能发生——`stream.flush()` 从引入该修复的提交（`ba2e092`）起就在。那段时间前后我还在同一个来宾里
+直接跑过 `/sbin/poweroff` 的调试脚本（`test/dbg-poweroff-win.sh`），那次"成功"应当归因于它们。
+这正是"看起来通过过"不能当证据的原因，也是现在这条测试断言效果而非应答的理由。
 
 ### 已定位并修复：来宾关机后宿主 VM 进程不结束
 

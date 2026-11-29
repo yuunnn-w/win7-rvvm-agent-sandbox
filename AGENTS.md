@@ -69,6 +69,13 @@ python3 image/check-packages.py
 `tests/test_guest.py` 需要 Linux procfs（`/proc/net/tcp`、`/proc/*/fd`、`boot_id`），在其他平台自动跳过；CI 的 core 作业必须实际执行它。`check-core.sh` 会探测可用的解释器，因为 Windows 的 `python3` 只是 Store 占位程序。
 `image/check-packages.py` 需要网络（下载 Alpine 官方 riscv64 索引）：预置清单里任何失效包名都会在这里失败，而不是拖到模板构建时。改 `image/agent-dev-packages.txt` 必须跑它。
 
+真机验收的纪律（本轮踩过）：一台宿主上**同时只跑一个 VM**，脚本串行执行；结束 VM 只用
+`agent-vm stop`，不要用 `taskkill /IM agent-vm.exe /F`——按映像名杀会杀掉别的脚本刚启动的后台 VM，
+表现成 `start` 的 "exit code 1"，而已关机的来宾进程在 Windows 上可能结束不了（仍占着一个核和锁）。
+统计进程残留要按工作集判断（>100 MB 才是 VM 进程），`tasklist` 的 CSV 列带千位分隔符，按字符串匹配会漏。
+`tests/test_guest.py` 里 poweroff 的断言针对"效果"（桩命令是否被执行），不针对"应答"——真实缺陷正是
+应答 `{"ok":true}` 而什么都没发生。
+
 完整 RVVM 需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`：
 
 ```sh

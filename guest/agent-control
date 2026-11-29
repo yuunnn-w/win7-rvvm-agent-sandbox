@@ -287,8 +287,10 @@ def handle(stream):
     elif operation == "health":
         send_ok(stream, health=health())
     elif operation == "poweroff":
+        # No flush here: `stream` is a socket (sendall already hands the bytes to the
+        # kernel), and `socket` has no flush - that AttributeError used to abort this
+        # branch right after the reply, so the request was answered and never acted on.
         send_ok(stream)
-        stream.flush()
         power_off()
     else:
         raise ValueError("unknown control operation")

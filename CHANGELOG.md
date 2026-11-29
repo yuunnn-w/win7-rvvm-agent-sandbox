@@ -53,7 +53,15 @@
 - `provision-agent-dev.sh` 结尾清空 `/tmp`，所以预置脚本必须放在 `/root/`（文档里原来写的是 `/tmp`）。
 - `platform::existing_ancestor`：`--disk work.img` 这种不带目录的相对路径失败并报出一个空路径。Rust 对单组件路径的 `parent()` 返回 `Some("")`，所以调用方的 `unwrap_or_else(".")` 永远不生效。两处重复实现合并成一个平台无关的函数并补了测试（Linux 真机跑出来的）。
 - Win7 导入审计把 Vista/2000 就有的 API（`CreateWaitableTimerExW`、`GetSystemPowerInformation`）当成了 Win8+：CI 的 win7-pe 门禁因此拒绝了一个完全合法的 PE。审计与构建门禁现在用同一份清单。
-- **`stop` 在真实 VM 上不再"应答了但什么也没发生"**：来宾代理对 poweroff 回 `{"ok":true}`，然后把关机交给一个 daemon 线程——在线程体根本没跑的那次实测里，串口里连线程第一行的日志都没有，`stop` 白等满 600 秒（rc=6），VM 还在。现在关机命令在**收到请求的那个连接里直接起**（`subprocess.Popen`，不等待），日志改到动作之后并且是尽力而为（控制台不排空也不能挡住关机），并且 `tests/test_guest.py` 新增一条断言"效果"而不是"应答"的回归测试（关机命令可用 `AGENT_CONTROL_POWEROFF` 替换成桩，测试不会真关机）。
+- **`stop` 在真实 VM 上不再"应答了但什么也没发生"**：根因是来宾代理 poweroff 分支里的 `stream.flush()`——
+  `stream` 是 socket，**socket 没有 flush**，AttributeError 被连接处理外层吞掉（它会把错误作为第二帧发回，
+  而宿主读过第一帧就不再看了），所以请求得到 `{"ok":true}` 的应答却从来没有执行任何动作：`strace` 里
+  看不到任何 `execve`/`reboot` 系统调用，串口里连线程第一行的日志都没有，`stop` 白等满 600 秒（rc=6）。
+  修复分三层：去掉那句不存在的 flush；关机命令改为在**收到请求的那个连接里直接起**
+  （`subprocess.Popen`，不等待，也不用 daemon 线程），日志移到动作之后并且尽力而为（控制台不排空也不能挡住关机）；
+  `tests/test_guest.py` 加了一条断言"效果"而不是"应答"的回归测试（关机命令可用 `AGENT_CONTROL_POWEROFF`
+  替换成桩，测试不会真关机）。同时更正早期记录：那次 `stopped=true`、220 秒的"优雅关机成功"用这份代码
+  不可能发生，当时前后另有直接在来宾里执行 `/sbin/poweroff` 的调试脚本在跑，见 `docs/VERIFICATION.md`。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 
