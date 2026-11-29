@@ -199,7 +199,7 @@ rustfmt
 rust-clippy
 rust-analyzer
 # rustup 让构建期可以预置比发行版更新的 stable/nightly（Win7 交叉需要 nightly 的
-# -Z build-std）；预置内容见 image/preseed-rustup.sh，运行期不再联网。
+# -Z build-std）；预置内容见 image/preseed-rustup.py，运行期不再联网。
 rustup
 go
 gopls

@@ -22,7 +22,7 @@ git diff --check
 cargo fmt --check
 cargo clippy --no-default-features --all-targets -- -D warnings
 cargo test --no-default-features -- --test-threads=1
-"$PYTHON" -m py_compile guest/agent-control image/check-packages.py
+"$PYTHON" -m py_compile guest/agent-control image/check-packages.py image/preseed-rustup.py
 "$PYTHON" tests/test_guest.py -v
 find scripts image -name '*.sh' -type f -exec sh -n {} +
 sh -n guest/agent-growdisk guest/agent-growdisk-openrc guest/agent-control-openrc guest/agent-firstboot guest/agent-fstrim guest/win7-check guest/agent-cross guest/agent-chroot-prepare guest/chroot-tool

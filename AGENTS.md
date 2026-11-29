@@ -45,7 +45,7 @@ csrc/rvvm_shim.c        RVVM 板卡、NVMe、串口和私有控制端口
  guest/chroot-tool      按 $0 选择 chroot 内程序，让包装命令保持普通名字
  image/build-mingw-chroot.sh 构建期生成 Debian riscv64 chroot，提供 mingw-w64 交叉链
  image/build-x86-linux-sysroot.sh 解出 x86_64 Linux 的 musl/glibc sysroot 并安装 clang 包装命令
- image/preseed-rustup.sh 构建期预置 Rust 工具链、rust-src 与交叉目标 std
+ image/preseed-rustup.py 构建期预置 Rust 工具链、rust-src 与交叉目标 std
 ```
 
 `guest/agent-control` 是 root 系统服务，因为发现所有用户的 socket 和处理端口冲突需要它；它**不是 SSH 登录路径**。普通 SSH/SFTP 从来宾 sshd 直接进入 Linux，不经过该代理。

@@ -18,12 +18,14 @@
    解出 Alpine x86_64 的 musl sysroot 与 Debian 的 amd64-cross glibc sysroot，并安装
    `x86_64-linux-{musl,gnu}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
    clang22/lld22 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
-6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）把 `image/preseed-rustup.sh` 复制到
-   **rootfs 的 `/root/`**（provisioning 结尾会清空 `/tmp`），然后
-   `chroot "$ROOTFS" /bin/sh /root/preseed-rustup.sh`：
-   预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写
-   `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令。
-   实际预置内容记录在镜像的 `/etc/agent-rust-toolchains.txt`。
+6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）在**构建机**上运行
+   `python3 image/preseed-rustup.py "$ROOTFS"`：下载并解包 stable 与钉住的 nightly
+   （含 `rust-src`）、Windows 与 x86_64-Linux 目标 std 到 rootfs 的 `/opt/rustup`，
+   写 `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令；
+   chroot 里只执行不需要网络的 `rustup-init`／`rustup default` 记账步骤。
+   为什么在构建机上做：在 qemu 模拟里解这些包实测只有约 25 MiB/min。
+   实际预置内容记录在镜像的 `/etc/agent-rust-toolchains.txt`。`AGENT_RUST_DIST` 可指向
+   国内镜像（`https://rsproxy.cn`），每个包都按 channel 文件里的 `xz_hash` 校验。
 7. 正常关机并取出 rootfs，在构建机运行 `build-template.sh`。它安装 OpenSSH、原生 SFTP、控制代理与磁盘扩容服务，配置可选公钥／密码哈希，把 chroot 的包装命令（`chroot-tool`、`agent-cross`、`agent-chroot-prepare`）与 `win7-check` 装进模板，为 chroot 写 bind 挂载，在内核命令行加 `rootflags=discard`，删除历史主机密钥，生成 raw sparse 模板。
 
 ```sh

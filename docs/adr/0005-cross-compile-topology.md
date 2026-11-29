@@ -29,7 +29,7 @@
    libstdc++-dev，约 10 MB，包装命令默认 `-static`，产物在任何 x86_64 Linux 上直接跑）
    与 `/opt/sysroot-x86_64-linux-gnu`（Debian 的 `*-amd64-cross` 运行时，约 40 MB，
    用于必须 glibc 的场合）。编译器就是来宾自己的 clang/lld。
-3. **Rust**：`image/preseed-rustup.sh` 预置 stable 与钉住的 nightly（含 `rust-src`）
+3. **Rust**：`image/preseed-rustup.py` 预置 stable 与钉住的 nightly（含 `rust-src`）
    以及 Windows/x86_64-Linux 目标 std；`/usr/local/bin` 下放包装命令，非登录的
    `ssh host cargo ...` 也能用。Win7 用 `x86_64-win7-windows-gnu` + `-Z build-std`，
    与 `scripts/build-win7.sh` 一致。
