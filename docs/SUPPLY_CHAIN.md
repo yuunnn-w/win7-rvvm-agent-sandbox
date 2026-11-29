@@ -29,6 +29,24 @@ Rust 标准库构建依赖来自固定 rust-src。模板使用受控 Alpine 仓�
 `mirrors.tuna.tsinghua.edu.cn`，Rust 用 `rsproxy.cn`）；这些变量的取值与实测结果记录在
 `docs/VERIFICATION.md`。
 
+## 升级这些输入（只能发生在构建期）
+
+部署机断网，"更新版本"在这里等于"重新构建模板"，没有运行期升级这条路。每一项都有对应的
+记录位置，改完必须让门禁重新解析一遍，而不是等到模板构建或来宾启动时才发现：
+
+| 要升级的东西 | 改哪里 | 同时必须做的检查 |
+|---|---|---|
+| 内核点版本 | `scripts/build-kernel.sh` 的 `VERSION` 与 `SHA` | 只在同一 LTS 线内直接换点版本（理由见 `docs/adr/0001`）；生成 `.config` 后确认 `POWER_RESET_SYSCON_POWEROFF`、`EXT4_FS`、`BLK_DEV_NVME`、`R8169` 仍是 `y`——这四项坏掉分别表现为关机无响应、根盘不挂载、没有盘、没有网 |
+| Alpine 版本 | rootfs 下载处的版本号与 `SHA` | `python3 image/check-packages.py` 换索引重跑；`clangNN`/`phpNN`/`rust-clippy` 这类带版本的包名每个版本都可能变（3.24 上 `clang` 与 `phpNN-cli` 都不存在） |
+| 预置包 | `image/agent-dev-packages.txt` | 同上；新包只能安装、不能 enable（AGENTS 原则 17，运行开销不允许变差） |
+| Rust | `image/preseed-rustup.py` 的 `AGENT_RUST_STABLE`／`AGENT_RUST_NIGHTLY` | `nightly-…` 必须与 `rust-toolchain.toml`、`scripts/build-win7.sh` 的钉住一致——tier-3 的 `x86_64-win7-windows-gnu` 要用同一晚的 `rust-src`；目标 std 只给 stable 通道装 |
+| 交叉工具链（chroot / sysroot） | `image/build-mingw-chroot.sh`、`image/build-x86-linux-sysroot.sh` 的 Debian/Alpine 版本与包名 | 重新生成后 `/etc/agent-chroot-packages.txt` 与 sysroot 的 `.agent-sysroot-flavour` 会刷新；`guest/win7-check` 的禁用清单要和 `scripts/build-win7.sh` 保持一致 |
+| 其他语言（Go/Python/Node/Java/Ruby/PHP/Rust 发行版包） | 跟随 Alpine 仓库，要更新基本等于换发行版小版本 | 目前只有 Rust 实现了"绕开发行版预置"（`preseed-rustup.py`）。给别的语言做同样的事要满足同样三步：构建期下载并按校验和取信、把结果写进镜像里的 `/etc/agent-*.txt` 记录、不新增常驻进程 |
+
+Alpine 在 point release 之间不更新工具链（3.24.x 期间 gcc/clang 版本固定），所以"想要更新的
+语言版本"通常意味着升到下一个 minor：代价是整份清单重新解析、`image/agent-dev-packages.txt`
+里的版本化包名逐个核对，以及重新跑一遍真实启动验收。
+
 ## 可复现性（实测，不是断言）
 
 同一份 rootfs、同一个内核 Image、同一个 HEAD 连做两次模板：
