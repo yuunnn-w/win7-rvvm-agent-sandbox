@@ -401,8 +401,19 @@ fn spawn_tcp(control_port: u16, key: &ServiceKey, external: TcpStream) {
         .spawn(move || {
             let result = Connection::connect(control_port, 5)
                 .and_then(|connection| connection.tunnel(tunnel_request(&key)));
-            let Ok(guest) = result else {
-                return;
+            let guest = match result {
+                Ok(guest) => guest,
+                Err(error) => {
+                    // Without this the client only sees an instant close and the
+                    // reason is recorded nowhere.
+                    eprintln!(
+                        "agent-vm: TCP tunnel to guest {}:{} failed: {}",
+                        Ipv4Addr::from(key.address),
+                        key.port,
+                        error.message
+                    );
+                    return;
+                }
             };
             let mut external_reader = match external.try_clone() {
                 Ok(value) => value,
