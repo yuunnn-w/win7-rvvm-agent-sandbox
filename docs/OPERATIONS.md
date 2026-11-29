@@ -157,6 +157,8 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 
 日常文件迁移应使用 Xftp/SFTP，不要再从正在写入的虚拟盘中手工复制文件系统映像。
 
+`start` 会等待后台 VM 报告可用的控制通道；失败时错误里带上退出码含义、子进程最后一条诊断和 `<instance>.start.log` 的路径（成功启动时该文件会被删除）。
+
 ## 8. 退出码
 
 2：用法；3：配置；4：I/O；5：磁盘占用；6：超时；7：RVVM 后端；8：完整性；9：未支持；10：来宾控制协议；130：用户中断。

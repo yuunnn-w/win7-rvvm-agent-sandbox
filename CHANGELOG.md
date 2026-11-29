@@ -39,6 +39,7 @@
 - 新增 `image/preseed-rustup.py`：构建期预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写 `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令，使非登录的 `ssh host cargo ...` 也能用。预置内容记录在 `/etc/agent-rust-toolchains.txt`。
 - 空间回收：根挂载现在带 `rootflags=discard`（内核命令行）＋ fstab `discard`，删除文件即把空洞归还宿主；`guest/agent-fstrim` 从"每周脚本"改成显式命令——之前的写法依赖未启用的 `crond`，永远不会执行。
 - chroot 包装命令漏了一步：`chroot(1)` 换根之后，进程原来的工作目录在新根里往往没有名字，于是任何**相对路径**参数都变成 "No such file or directory"（来宾里 `cc1: fatal error: h.c`）。现在包装命令会按路径重新进入 `$PWD`（bind 挂载让两边路径一致），`agent-cross` 同样处理。这也是来宾里 MinGW 与 Rust→Windows 一开始全失败的真实原因。
+- `start` 失败不再只报一个退出码：后台 `run` 的 stderr 现在写进 `<instance>.start.log`，失败信息里带上退出码含义（与 `docs/OPERATIONS.md` 的表一致）、子进程最后一行诊断和日志路径；启动成功时删除该日志。之前表现为 `background VM exited during startup with exit code: 5`，看不出其实是单实例保护在拒绝第二个 VM。
 - 模板打包的可复现性做实了：`sfdisk` 每次随机生成分区 UUID，导致两次构想在第 528 字节（GPT 头 CRC）就分叉；现在与磁盘 label id 一起钉住，前 1 MiB 完全一致。剩下的差异只在 ext4 超级块的时间字段（`mkfs` 不接受钉住它们的参数，`tune2fs -T` 只改"上次检查时间"），所以模板按内容清单而非原始字节寻址；宿主 PE 实测两次构建字节一致。见 `docs/SUPPLY_CHAIN.md`。
 - 明确不做：32 位 Windows 目标（`MINGW_I686=1` 可自建）、嵌入式/裸机交叉链、chroot 内的构建系统重复安装。
 - 新增 `docs/CROSS-BUILD.md`（三条产出路线的用法与边界）与 `docs/adr/`（内核线、发行版、默认容量、端口冲突语义、交叉工具链分层）；`.gitattributes` 固定所有文本为 LF，避免 CRLF 脚本在 Linux 构建机上报 `Illegal option -\r`。
