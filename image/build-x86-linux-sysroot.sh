@@ -26,14 +26,14 @@ version_from_index() {
     awk -v pkg="$2" '$0 == "P:" pkg { f = 1; next } f && /^V:/ { print substr($0, 3); exit }' "$1"
 }
 
-# cxx_flags SYSROOT TRIPLE — 找出解出来的 libstdc++ 头目录，写进包装命令
+# cxx_flags BUILD_PATH GUEST_PATH — 找出解出来的 libstdc++ 头目录，写进包装命令。
+# 包装命令在来宾里运行，所以烘焙进去的是来宾路径，不是构建时的临时路径。
 cxx_includes() {
-    sysroot=$1
-    dir=$(ls "$sysroot/usr/include/c++" 2>/dev/null | head -1)
+    dir=$(ls "$1/usr/include/c++" 2>/dev/null | head -1)
     [ -n "$dir" ] || return 0
-    arch=$(ls "$sysroot/usr/include/c++/$dir" 2>/dev/null | grep -E 'linux' | head -1)
-    printf -- '-isystem %s/usr/include/c++/%s' "$sysroot" "$dir"
-    [ -n "$arch" ] && printf -- ' -isystem %s/usr/include/c++/%s/%s' "$sysroot" "$dir" "$arch"
+    arch=$(ls "$1/usr/include/c++/$dir" 2>/dev/null | grep -E 'linux' | head -1)
+    printf -- '-isystem %s/usr/include/c++/%s' "$2" "$dir"
+    [ -n "$arch" ] && printf -- ' -isystem %s/usr/include/c++/%s/%s' "$2" "$dir" "$arch"
 }
 
 case " $FLAVOURS " in
@@ -61,7 +61,7 @@ case " $FLAVOURS " in
             rm -f "$WORK/$name.apk"
         done
         printf 'musl\n' > "$SYSROOT/.agent-sysroot-flavour"
-        incs=$(cxx_includes "$SYSROOT")
+        incs=$(cxx_includes "$SYSROOT" /opt/sysroot-x86_64-linux-musl)
         cat > "$ROOTFS/usr/local/bin/x86_64-linux-musl-cc" <<WRAP
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
@@ -88,7 +88,8 @@ case " $FLAVOURS " in
         xz -dc "$WORK/Packages.xz" > "$WORK/Packages" || die "cannot read $DEBIAN package index"
         for name in libc6-dev-amd64-cross linux-libc-dev-amd64-cross \
                     libgcc-14-dev-amd64-cross libstdc++-14-dev-amd64-cross libc6-amd64-cross; do
-            path=$(awk -v pkg="$name" '/^Package: /{p=substr($0,10)} /^Filename: /{if(p==pkg){print substr($0,10); exit}}' "$WORK/Packages")
+            # "Package: " 是 9 个字符，"Filename: " 是 10 个 —— 起始下标不一样。
+            path=$(awk -v pkg="$name" '/^Package: /{p=substr($0,10)} /^Filename: /{if(p==pkg){print substr($0,11); exit}}' "$WORK/Packages")
             [ -n "$path" ] || die "no $name in $DEBIAN"
             printf 'deb %s\n' "$name"
             curl -fsSL "$DEBIAN/$path" -o "$WORK/pkg.deb"
@@ -103,7 +104,7 @@ case " $FLAVOURS " in
             rm -f "$WORK"/data.tar.* "$WORK"/control.tar.* "$WORK"/pkg.deb "$WORK"/debian-binary
         done
         printf 'gnu\n' > "$SYSROOT/.agent-sysroot-flavour"
-        incs=$(cxx_includes "$SYSROOT")
+        incs=$(cxx_includes "$SYSROOT" /opt/sysroot-x86_64-linux-gnu)
         # 多arch 目录下的运行时对象要显式告诉链接器；clang 会用它自己的 GCC 探测，
         # 但这里不假设版本号，直接给出路径。
         crt=$(ls -d "$SYSROOT"/usr/x86_64-linux-gnu/lib 2>/dev/null | head -1)
