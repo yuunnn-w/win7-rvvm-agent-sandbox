@@ -2,7 +2,7 @@
 
 在 Windows 7 SP1 x64 上，以单个静态 `agent-vm.exe` 启动持久化的 riscv64 Alpine Linux，为离线 Agent 提供真实开发、编译、调试和产物导出环境。无需硬件虚拟化、内核驱动、第三方运行时或宿主目录共享。
 
-> 当前为 **0.1.0 工程验收版**。Wine 不是 Win7；真实、干净、断网的 Win7 SP1 x64 验收仍是正式发布门禁。
+> 当前为 **0.1.0 工程验收版**。Linux／Wine 的实测结果见 `docs/VERIFICATION.md`。Wine 不是 Win7；真实、干净、断网的 Win7 SP1 x64 验收仍是正式发布门禁。
 
 ## 核心能力
 
@@ -10,7 +10,7 @@
 - 单个 raw sparse NVMe 工作盘；模板克隆、排他锁、原子备份／恢复、显式重置、临时工作盘。
 - **写入按需增长，删除后在线 TRIM 回收**；Linux 使用 hole punching，Windows 使用 NTFS 稀疏回收，另有周期性 `fstrim`。
 - `off`／`isolated`／`nat` 三模式。默认 `isolated` 在宿主用户态失败封闭，仅允许 DHCP 和宿主端口转发建立的 TCP 会话。
-- 静态 libssh2＋mbedTLS，无 `ssh.exe` 依赖；普通 `agent` 用户密钥登录、主机密钥 SHA-256 固定、独立 root 所有者入口。
+- 静态 libssh2，无 `ssh.exe` 依赖；普通 `agent` 用户密钥登录、主机密钥 SHA-256 固定、独立 root 所有者入口。
 - 结构化任务、stdin、工作目录、环境白名单、超时、进程组取消、输出限量、断线后状态重查。
 - 流式项目导入／导出，限制条目和大小，拒绝路径穿越、链接、特殊文件及 Windows 危险名称。
 
@@ -22,12 +22,12 @@
 cargo test --no-default-features
 ```
 
-完整 Windows 构建使用钉版 nightly、LLVM-MinGW MSVCRT、RVVM，以及静态 libssh2＋mbedTLS。完整源码包中包含 `docs/BUILD.md`、`docs/SUPPLY_CHAIN.md` 与固定哈希：
+完整 Windows 构建使用钉版 nightly、LLVM-MinGW MSVCRT、RVVM，以及静态 libssh2＋mbedTLS。详细步骤与哈希见 `docs/BUILD.md` 和 `docs/SUPPLY_CHAIN.md`：
 
 ```sh
-sh scripts/build-rvvm.sh linux
-sh scripts/build-linux.sh /path/to/fw_payload.bin
-sh scripts/build-win7.sh /path/to/fw_payload.bin
+scripts/build-rvvm.sh linux
+scripts/build-linux.sh /path/to/fw_payload.bin
+scripts/build-win7.sh /path/to/fw_payload.bin
 ```
 
 ## 使用示例
@@ -53,22 +53,20 @@ agent-vm.exe restore --disk agent-work.img --backup backups\backup-....img
 agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 ```
 
-`reset` 会保留原盘为 `pre-reset` 文件，但仍应先导出项目。
+`reset` 会保留原盘为 `pre-reset` 文件，但仍应先导出项目。更多操作见 `docs/OPERATIONS.md`。
 
-## 二次开发文档
+## 文档
 
-完整源码包提供架构、安全、构建、运维、二次开发、协议排错、供应链、发布流程和 ADR 文档：
-
-- `docs/ARCHITECTURE.md`
-- `docs/SECURITY.md`
-- `docs/BUILD.md`
-- `docs/OPERATIONS.md`
-- `docs/DEVELOPMENT.md`
-- `docs/TROUBLESHOOTING.md`
-- `docs/VERIFICATION.md`
-- `docs/SUPPLY_CHAIN.md`
-- `docs/RELEASE.md`
-- `docs/adr/`
+- `docs/ARCHITECTURE.md`：分层、所有权、状态机与扩展规则
+- `docs/SECURITY.md`：威胁模型、网络与凭据边界
+- `docs/BUILD.md`：可复现构建与交叉编译
+- `docs/OPERATIONS.md`：运行、任务、备份和恢复
+- `docs/DEVELOPMENT.md`：模块、协议、扩展步骤与审查清单
+- `docs/TROUBLESHOOTING.md`：构建、启动、SSH、任务和磁盘故障
+- `docs/VERIFICATION.md`：真实验证证据与未完成门禁
+- `docs/SUPPLY_CHAIN.md`：钉版、哈希、SBOM 与第三方义务
+- `docs/RELEASE.md`：版本、产物、发布与回滚流程
+- `docs/adr/`：重要方案变更的决策记录
 
 ## 安全边界
 
@@ -76,4 +74,4 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 
 ## 许可证
 
-项目自有代码采用 **GPL-3.0-only**，见 `LICENSE`。RVVM 库、固件、Linux、Alpine、libssh2、mbedTLS、LLVM-MinGW 等保留各自许可证；分发二进制或模板时必须同时满足对应源码与许可证义务，详见源码包中的 `THIRD_PARTY_NOTICES.md`。
+项目自有代码采用 **GPL-3.0-only**，见 `LICENSE`。RVVM 库、固件、Linux、Alpine、libssh2、LLVM-MinGW 等保留各自许可证；分发二进制或模板时必须同时满足对应源码与许可证义务，详见 `THIRD_PARTY_NOTICES.md`。
