@@ -20,7 +20,6 @@ struct ServiceKey {
 #[derive(Clone, Debug)]
 struct Service {
     key: ServiceKey,
-    inode: u64,
 }
 
 impl Service {
@@ -31,18 +30,6 @@ impl Service {
             Ipv4Addr::UNSPECIFIED
         };
         SocketAddrV4::new(address, self.key.port)
-    }
-
-    fn to_json(&self) -> Json {
-        Json::object([
-            ("protocol", Json::string(&self.key.protocol)),
-            (
-                "address",
-                Json::string(Ipv4Addr::from(self.key.address).to_string()),
-            ),
-            ("port", Json::Number(self.key.port as u64)),
-            ("inode", Json::Number(self.inode)),
-        ])
     }
 }
 
@@ -78,20 +65,7 @@ pub struct Publisher {
 }
 
 impl Publisher {
-    /// A host port can be briefly unavailable: a killed VM keeps its listener reserved on
-    /// Windows for minutes, and another program may be restarting. Stop the owning guest
-    /// service only after the conflict outlives this grace period.
-    const DEFAULT_GRACE: Duration = Duration::from_secs(120);
-
     pub fn start(control_port: u16, status_path: PathBuf) -> Result<Self> {
-        Self::start_with_grace(control_port, status_path, Self::DEFAULT_GRACE)
-    }
-
-    pub fn start_with_grace(
-        control_port: u16,
-        status_path: PathBuf,
-        grace: Duration,
-    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
@@ -103,7 +77,6 @@ impl Publisher {
                     stop: thread_stop,
                     published: BTreeMap::new(),
                     conflicts: BTreeMap::new(),
-                    conflict_grace: grace,
                 };
                 worker.run();
             })
@@ -130,7 +103,6 @@ struct Worker {
     stop: Arc<AtomicBool>,
     published: BTreeMap<ServiceKey, Published>,
     conflicts: BTreeMap<ServiceKey, Conflicted>,
-    conflict_grace: Duration,
 }
 
 impl Worker {
@@ -186,7 +158,7 @@ impl Worker {
                 .and_then(|port| u16::try_from(port).ok())
                 .filter(|port| *port != 0)
                 .ok_or_else(|| Error::new(ErrorCode::Remote, "invalid service port"))?;
-            let inode = value
+            value
                 .get("inode")
                 .and_then(Json::as_u64)
                 .ok_or_else(|| Error::new(ErrorCode::Remote, "invalid service inode"))?;
@@ -195,7 +167,7 @@ impl Worker {
                 address: address.octets(),
                 port,
             };
-            output.insert(key.clone(), Service { key, inode });
+            output.insert(key.clone(), Service { key });
         }
         Ok(output)
     }
@@ -245,46 +217,19 @@ impl Worker {
                     self.conflicts.remove(&service.key);
                 }
                 Err(error) => {
-                    let conflict = error.kind() == std::io::ErrorKind::AddrInUse;
                     let reason = format!("cannot bind host {}: {}", address, error);
-                    let (first_seen, already_stopped) = match self.conflicts.get(&key) {
-                        Some(state) => (state.first_seen, state.stopped),
-                        None => (Instant::now(), false),
+                    eprintln!("agent-vm: {}; retrying the bind", reason);
+                    let first_seen = match self.conflicts.get(&key) {
+                        Some(state) => state.first_seen,
+                        None => Instant::now(),
                     };
-                    let stop_service =
-                        conflict && !already_stopped && first_seen.elapsed() >= self.conflict_grace;
-                    if stop_service {
-                        let request = Json::object([
-                            ("op", Json::string("kill")),
-                            ("service", service.to_json()),
-                        ]);
-                        match Connection::connect(self.control_port, 5)
-                            .and_then(|mut connection| connection.call(request))
-                        {
-                            Ok(_) => eprintln!(
-                                "agent-vm: {}; stopped the owning guest service; VM remains running",
-                                reason
-                            ),
-                            Err(kill_error) => eprintln!(
-                                "agent-vm: {}; additionally could not stop guest service: {}",
-                                reason, kill_error.message
-                            ),
-                        }
-                    } else if conflict {
-                        eprintln!("agent-vm: {}; retrying the bind", reason);
-                    } else {
-                        eprintln!(
-                            "agent-vm: {}; will retry without stopping the guest",
-                            reason
-                        );
-                    }
                     self.conflicts.insert(
                         key,
                         Conflicted {
                             first_seen,
                             last_attempt: Instant::now(),
                             reason,
-                            stopped: already_stopped || stop_service,
+                            stopped: false,
                         },
                     );
                 }
@@ -667,24 +612,40 @@ mod tests {
                 .get("state")
                 .and_then(Json::as_str)
                 .is_some_and(|state| state.contains("conflict"))));
-        let mut killed = false;
-        for _ in 0..20 {
-            let text = format!("/proc/{}/status", service_pid);
-            if std::fs::read_to_string(text)
-                .map(|text| text.contains("State:\tZ") || text.contains("State:\tX"))
-                .unwrap_or(true)
-            {
-                killed = true;
+        // A host-side port conflict must not stop a service the user runs inside the VM.
+        assert!(
+            std::path::Path::new(&format!("/proc/{}/status", service_pid)).exists(),
+            "a host port conflict stopped the guest service"
+        );
+        // Once the host port is free, the publisher takes it without restarting the VM.
+        drop(occupied);
+        let want = format!("127.0.0.1:{}", conflict_port);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut republished = false;
+        while Instant::now() < until {
+            let value = read_status(&status).unwrap();
+            republished = value
+                .get("services")
+                .and_then(Json::as_array)
+                .unwrap()
+                .iter()
+                .any(|entry| {
+                    entry.get("host").and_then(Json::as_str) == Some(want.as_str())
+                        && entry.get("state").and_then(Json::as_str) == Some("published")
+                });
+            if republished {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::sleep(Duration::from_millis(500));
         }
-        assert!(killed, "the conflicting guest service was not stopped");
+        assert!(
+            republished,
+            "the port stayed unpublished after the host socket was freed"
+        );
         let mut probe = Connection::connect(control_port, 2).unwrap();
         assert!(probe
             .call(Json::object([("op", Json::string("health"))]))
             .is_ok());
-        drop(occupied);
         drop(publisher);
         drop(children);
         let _ = std::fs::remove_dir_all(directory);

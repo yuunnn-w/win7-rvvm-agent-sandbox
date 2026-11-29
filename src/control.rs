@@ -136,7 +136,10 @@ pub fn health(port: u16) -> Result<String> {
 }
 
 pub fn poweroff(port: u16) -> Result<()> {
-    Connection::connect(port, 10)?.call(Json::object([("op", Json::string("poweroff"))]))?;
+    let reply =
+        Connection::connect(port, 10)?.call(Json::object([("op", Json::string("poweroff"))]))?;
+    // A guest that answers but never powers off is otherwise invisible from the host.
+    eprintln!("agent-vm: poweroff reply: {}", reply.render());
     Ok(())
 }
 
