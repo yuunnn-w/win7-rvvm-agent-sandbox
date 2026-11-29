@@ -34,10 +34,10 @@ except ModuleNotFoundError:
 HOST = "riscv64gc-unknown-linux-musl"
 RUSTUP_HOME = "/opt/rustup"
 CARGO_HOME = "/opt/cargo"
-DEFAULT_TARGETS = (
-    "x86_64-pc-windows-gnu x86_64-pc-windows-gnullvm "
-    "x86_64-unknown-linux-musl x86_64-unknown-linux-gnu"
-)
+# Only the stable channel gets cross target stds. The pinned nightly exists for
+# -Z build-std (the tier-3 x86_64-win7-windows-gnu target), which builds std from
+# source and therefore needs rust-src, not a prebuilt std.
+DEFAULT_TARGETS = "x86_64-pc-windows-gnu x86_64-unknown-linux-musl x86_64-unknown-linux-gnu"
 
 
 def conf(name, default=""):
@@ -138,10 +138,15 @@ def place(rootfs, name, work):
     for component in ("rustc", "cargo"):
         if not install(channel, component, HOST, into, work, f"{component} (host)"):
             sys.exit(f"{component} for {HOST} is required")
-    for triple in [HOST] + targets():
+    # Target std belongs to the channel people build with day to day. The pinned
+    # nightly exists for -Z build-std (the tier-3 x86_64-win7-windows-gnu target),
+    # which compiles std from source and needs rust-src instead of a prebuilt std.
+    triples = [HOST]
+    if "nightly" not in name:
+        triples += targets()
+    for triple in triples:
         install(channel, "rust-std", triple, into, work, f"rust-std {triple}")
     if "nightly" in name:
-        # -Z build-std is the only way to reach the tier-3 x86_64-win7-windows-gnu target.
         install(channel, "rust-src", "*", into, work, "rust-src (-Z build-std)")
     return version
 
@@ -178,9 +183,6 @@ def cargo_config(rootfs):
 # clang + /opt/sysroot-x86_64-linux-*。用法见 docs/CROSS-BUILD.md。
 [target.x86_64-pc-windows-gnu]
 linker = "/usr/local/bin/x86_64-w64-mingw32-gcc"
-
-[target.x86_64-pc-windows-gnullvm]
-rustflags = ["-C", "linker=rust-lld", "-C", "linker-flavor=ld.lld", "-C", "link-self-contained=+linker"]
 
 [target.x86_64-unknown-linux-musl]
 linker = "/usr/local/bin/x86_64-linux-musl-cc"
