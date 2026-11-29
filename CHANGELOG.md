@@ -1,9 +1,20 @@
 # 变更记录
 
-## 未发布
+## 0.3.0 — 2026-11-29
 
-- `scripts/check-core.sh` 改为探测可用的 Python 3 解释器：Windows 上 `python3` 是 Store 占位程序，只返回退出码 49。
-- `tests/test_guest.py` 在缺少 Linux procfs 的主机上显式跳过并说明原因，不再表现为来宾代理断言失败；CI 仍实际执行。
+面向完全断网的 Win7 部署机：来宾工具链一次装全，运行期不再需要任何网络安装。
+
+- `image/agent-dev-packages.txt` 扩到 229 条（索引计算的安装闭包约 866 包 / 1.47 GiB 下界）：C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21+Maven+Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 enable），编辑器与诊断工具，以及 git-lfs/subversion/mercurial/cvs。
+- 生态兼容层，全部不新增常驻进程：`gcompat`（预编译 glibc 二进制）、`podman`/`buildah`/`skopeo`/`crun`/`passt`（可 `podman load` 离线镜像）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu` 跨架构模拟。
+- 修正已在 Alpine 3.24 失效的包名：`clang`→`clang22`、`clippy`→`rust-clippy`；旧清单在 3.24 上 `apk add` 会直接失败。
+- 新增 `image/check-packages.py`，core 门禁按官方 riscv64 索引解析清单，包名错误不再拖到模板构建时暴露。
+- `provision-agent-dev.sh` 支持 `AGENT_APK_OFFLINE_CACHE=1`，把已装包与本地索引存进 `/opt/agent-apk-cache`，离线可 `apk fix`；`build-template.sh` 保留该本地仓库。
+- `agent` 账户补 `subuid`/`subgid` 区间，rootless 容器开箱可用；删除遗留的 `/workspace` 目录，`reset` 错误提示不再提 `/workspace`。
+- `image/build-template.sh` 接受已记录包清单的 rootfs，不再只认 `/etc/alpine-release`。
+- `provision-agent-dev.sh` 的架构校验改为读取 rootfs 的 `/etc/apk/arch`，不再要求构建主机本身是 riscv64：同一份 rootfs 在真实构建来宾或 qemu-user chroot 里都能安全构建。
+- core 门禁在非 Linux 主机的可运行性修复（见 ee48c74）。
+
+默认模板 8 GiB 足够：预置内容约占 1.5–2 GiB，120% 容量门禁仍远小于 8 GiB。真实体积与首启数据见 `docs/VERIFICATION.md`。
 
 ## 0.2.0 — 2026-11-29
 

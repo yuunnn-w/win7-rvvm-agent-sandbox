@@ -20,6 +20,7 @@
 14. 全局锁＋工作盘锁禁止双 VM，强杀后不删除锁；只信任通过控制通道验证的实例记录。不能保证强杀时未落盘数据。
 15. 启动容量必须 >= raw／文件系统逻辑容量和 ext4 实际已用空间的 120%，按 MBR/GPT 分区偏移检查。
 16. 实际验证必须区分 core、真实代理、完整 RVVM 链接、真实来宾、Wine 和真实 Win7。
+17. 部署机完全断网：来宾需要的编译器、语言运行时、库与常用服务必须在模板里装全，运行期不依赖任何网络安装。扩展生态只能增加磁盘占用，不能增加开机自启服务或常驻进程——那才是性能代价。
 
 ## 代码结构
 
@@ -46,9 +47,11 @@ csrc/rvvm_shim.c        RVVM 板卡、NVMe、串口和私有控制端口
 sh scripts/check-core.sh
 cargo test --no-default-features -- --test-threads=1
 python3 tests/test_guest.py -v
+python3 image/check-packages.py
 ```
 
 `tests/test_guest.py` 需要 Linux procfs（`/proc/net/tcp`、`/proc/*/fd`、`boot_id`），在其他平台自动跳过；CI 的 core 作业必须实际执行它。`check-core.sh` 会探测可用的解释器，因为 Windows 的 `python3` 只是 Store 占位程序。
+`image/check-packages.py` 需要网络（下载 Alpine 官方 riscv64 索引）：预置清单里任何失效包名都会在这里失败，而不是拖到模板构建时。改 `image/agent-dev-packages.txt` 必须跑它。
 
 完整 RVVM 需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`：
 

@@ -35,7 +35,12 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 
 ## 4. Alpine 模板
 
-在可联网的 riscv64 构建来宾中准备 `image/agent-dev-packages.txt`、`guest/` 文件，然后运行 `image/provision-agent-dev.sh`。`AGENT_APK_REPOSITORY` 应指向受控 Alpine 快照；安装完成后 `/etc/agent-packages.txt` 记录实际完整版本，不依赖仓库中缺失的锁文件。
+部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（229 条，按依赖闭包约 866 包），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、Rust（含 rustfmt/clippy/rust-analyzer）、Go（含 gopls/delve）、Python（含 pip/uv/pipx/ruff/numpy）、Node/npm/typescript/pnpm、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。索引计算的安装闭包约 1.47 GiB（下界，未含纯共享库依赖），默认 8 GiB 模板余量充足。
+
+生态兼容层同样一次性预置，且不新增常驻进程：`gcompat` 运行预编译 glibc 二进制；`podman`/`buildah`/`skopeo`/`crun`/`passt` 可 `podman load` 离线镜像 tar；`debootstrap`+`dpkg` 在来宾里构建 Debian chroot（glibc/apt 生态）；`qemu` 提供跨架构模拟。rootless 容器所需的 `subuid`/`subgid` 区间由 provision 写入 `agent` 账户。
+
+在可联网的 riscv64 构建来宾中准备该清单与 `guest/` 文件，然后运行 `image/provision-agent-dev.sh`。`AGENT_APK_REPOSITORY` 应指向受控 Alpine 快照；安装完成后 `/etc/agent-packages.txt` 记录实际完整版本。`AGENT_APK_OFFLINE_CACHE=1` 额外把已安装包与本地索引存入 `/opt/agent-apk-cache`，运行期可离线 `apk fix`／重装被误删的文件（这是修复覆盖，不是离线安装新包）。改清单后先跑 `python3 image/check-packages.py`，它会按官方 riscv64 索引解析每一个包名。
+脚本按 rootfs 的 `/etc/apk/arch` 校验目标架构，所以既可以在真实 riscv64 来宾里运行，也可以在 qemu-user chroot 里运行。
 
 将 provisioned rootfs 取出后：
 

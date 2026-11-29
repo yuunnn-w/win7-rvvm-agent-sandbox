@@ -79,6 +79,8 @@ scp local-file root@127.0.0.1:/root/
 
 也可使用 Xshell、Xftp、PuTTY 等标准客户端。来宾直接运行 OpenSSH shell 和 SFTP，root 使用正常 Linux 权限；**没有 `/workspace`、用户白名单、环境白名单、任务 supervisor 或自定义文件归档协议**。
 
+来宾镜像预置完整离线开发环境（编译器、Rust/Go/Python/Node/Java/Ruby/PHP 等语言工具链、常用库与数据库服务），因为部署的 Win7 机器不联网：运行期不需要任何网络安装，也不会为此新增常驻服务。另含 `gcompat`、`podman`、`debootstrap`、`qemu` 等兼容与容器能力，详见 `docs/OPERATIONS.md`。
+
 网络默认开启用户态 NAT：
 
 - 无宿主 TAP 驱动、无桥接，路由器不会给 VM 分配独立地址。

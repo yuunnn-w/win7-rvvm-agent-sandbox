@@ -221,7 +221,7 @@ pub fn restore(disk: &Path, backup_image: &Path) -> Result<PathBuf> {
 
 pub fn reset(template: &Path, disk: &Path, confirmed: bool) -> Result<PathBuf> {
     if !confirmed {
-        return Err(Error::new(ErrorCode::Configuration, "reset requires --yes; export /workspace first because reset destroys current guest state"));
+        return Err(Error::new(ErrorCode::Configuration, "reset requires --yes; back up the work disk first because reset destroys current guest state"));
     }
     regular_file(template, "golden template")?;
     regular_file(disk, "work disk")?;

@@ -11,6 +11,8 @@
 | 原型 fw_payload.bin | 上游 2026.01 推荐文件 | `8699fda87c2f7dd56f8e1261219b4889c5ee699906a76f5c82414685c6471d02` |
 
 Rust 标准库构建依赖来自固定 rust-src。模板使用受控 Alpine 仓库快照和 `image/agent-dev-packages.txt` 包名清单，实际安装版本写入镜像 `/etc/agent-packages.txt`；需要审计时将该清单导出并随模板归档。
+包名有效性由 `image/check-packages.py` 校验：它下载 Alpine `v3.24` riscv64 的 main+community 索引，逐个解析清单（Alpine 的 clang/LLVM/PHP/Java 包名带版本号，写错要拖到在 riscv64 构建来宾里 `apk add` 才暴露）。
+部署机没有网络，所以清单必须自足：只在构建期取包，运行期不做任何网络安装或更新。`AGENT_APK_OFFLINE_CACHE=1` 时额外把已安装包的 `.apk` 与本地索引存入 `/opt/agent-apk-cache`，提供离线 `apk fix`／误删修复能力（修复覆盖，不是离线安装新包）。
 
 ## 已移除组件
 

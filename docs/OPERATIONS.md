@@ -49,7 +49,34 @@ Xshell 新建普通 SSH 会话，Xftp 新建普通 SFTP 会话，主机填 `127.
 
 来宾配置不再限定 `/workspace`、不限制 root 的目录，也不限制 SSH 用户名单。密码和密钥是否可用由模板中配置的 Linux 账户与 OpenSSH 决定。宿主首次连接出现标准 OpenSSH 主机密钥提示时，使用客户端自身机制处理。
 
-## 3. 任意网络服务
+## 4. 离线开发环境与兼容层
+
+部署机不联网，所以开发工具在模板里一次装全，运行期不需要任何安装动作。预置内容与理由见 `docs/BUILD.md` 第 4 节；清单包名由 `python3 image/check-packages.py` 对着官方 riscv64 索引校验。
+
+来宾里已经可用、且**不会开机启动**的能力：
+
+```sh
+# 预编译 glibc 二进制（例如第三方 agent 或 SDK 自带的可执行文件）
+gcompat /opt/vendor/tool --version
+
+# 容器：镜像从本地 tar 导入，无需网络
+podman load -i /root/images/debian-13.tar
+podman run --rm -it debian:13 bash
+
+# 需要 apt/glibc 生态时，在来宾里构建 Debian chroot
+#   构建模板时先用 debootstrap --make-tarball 备好缓存，运行期即可完全离线
+debootstrap --unpack-tarball /root/debootstrap/trixie.tar.gz trixie /chroot/trixie
+
+# 跨架构运行 x86/arm 二进制（模拟执行，性能有限）
+qemu-aarch64 ./arm-binary
+
+# 需要临时起服务时手动启动，不要 enable
+redis-server --daemonize yes
+```
+
+`agent` 账户已有 `subuid`/`subgid` 区间，rootless 容器可直接使用。若模板以 `AGENT_APK_OFFLINE_CACHE=1` 构建，`/opt/agent-apk-cache` 里存有已安装包的 `.apk` 与索引，误删文件后可以离线 `apk fix` 恢复。
+
+## 5. 任意网络服务
 
 例如在 SSH shell 中启动：
 
@@ -61,11 +88,11 @@ python3 -m http.server 8831 --bind 127.0.0.1
 
 `ports` 每行依次显示：协议、来宾地址、宿主地址、状态和可选错误。宿主地址冲突时只停止对应来宾服务，VM 不会退出。
 
-## 4. 控制台
+## 6. 控制台
 
 `--console file` 把启动和代理诊断写入 `logs/serial.log`。`--console stdio` 用于前台安装和救援。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
 
-## 5. 磁盘
+## 7. 磁盘
 
 ```bat
 agent-vm.exe inspect --disk agent-work.img --hash
@@ -79,6 +106,6 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 
 日常文件迁移应使用 Xftp/SFTP，不要再从正在写入的虚拟盘中手工复制文件系统映像。
 
-## 6. 退出码
+## 8. 退出码
 
 2：用法；3：配置；4：I/O；5：磁盘占用；6：超时；7：RVVM 后端；8：完整性；9：未支持；10：来宾控制协议；130：用户中断。

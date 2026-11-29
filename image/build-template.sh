@@ -13,7 +13,10 @@ DISK_GIB=${AGENT_VM_DISK_SIZE_GIB:-8}
 case "$DISK_GIB" in
     ''|*[!0-9]*|0) echo 'AGENT_VM_DISK_SIZE_GIB must be a positive integer' >&2; exit 2 ;;
 esac
-[ -f "$ROOTFS/etc/alpine-release" ] || { echo 'invalid provisioned rootfs' >&2; exit 1; }
+if [ ! -f "$ROOTFS/etc/alpine-release" ] && [ ! -f "$ROOTFS/etc/agent-packages.txt" ]; then
+    echo 'rootfs is not an agent-VM template rootfs: need Alpine release or the recorded package manifest' >&2
+    exit 1
+fi
 [ -x "$ROOTFS/usr/local/bin/agent-control" ] || { echo 'rootfs lacks agent-control' >&2; exit 1; }
 [ -x "$ROOTFS/usr/lib/ssh/sftp-server" ] || { echo 'rootfs lacks native OpenSSH sftp-server' >&2; exit 1; }
 [ -f "$OUTPUT" ] && { echo 'refusing to overwrite output' >&2; exit 1; }
@@ -80,7 +83,9 @@ PY
 done
 chmod 700 "$STAGE/home/agent/.ssh" "$STAGE/root/.ssh"
 chown -R 1000:1000 "$STAGE/home/agent"
-: > "$STAGE/etc/apk/repositories"
+if [ ! -e "$STAGE/opt/agent-apk-cache/APKINDEX.tar.gz" ]; then
+    : > "$STAGE/etc/apk/repositories"
+fi
 rm -f "$STAGE"/etc/ssh/ssh_host_*
 EPOCH=${SOURCE_DATE_EPOCH:-0}
 export E2FSPROGS_FAKE_TIME=$EPOCH
