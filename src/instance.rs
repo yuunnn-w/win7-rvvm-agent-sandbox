@@ -153,9 +153,15 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
             ));
         }
         if Instant::now() >= deadline {
+            // Never leave a VM the caller cannot manage: this start was not verified,
+            // so terminate the process that was started and drop its records.
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = std::fs::remove_file(instance_file);
+            let _ = std::fs::remove_file(ports_path(instance_file));
             return Err(Error::new(
                 ErrorCode::Timeout,
-                "background VM did not create its instance metadata in time",
+                "background VM did not report a live control channel in time; it was stopped",
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
