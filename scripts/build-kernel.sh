@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=6.18.62
-SHA=490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b590448a7099d7d651
+VERSION=6.18.65
+SHA=c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d
 DEPS=${AGENT_DEPS_DIR:-"$ROOT/build/deps"}
+# The pinned SHA-256 makes the download host a preference, not a correctness input:
+# AGENT_LINUX_MIRROR can point at a domestic kernel.org mirror.
+LINUX_MIRROR=${AGENT_LINUX_MIRROR:-https://cdn.kernel.org/pub/linux/kernel/v6.x}
 ARCHIVE="$DEPS/linux-$VERSION.tar.xz"
 SRC=${LINUX_SRC:-"$ROOT/build/linux-$VERSION-src"}
 OUT=${LINUX_BUILD_DIR:-"$ROOT/build/linux-$VERSION"}
 mkdir -p "$DEPS"
 if [ ! -f "$ARCHIVE" ]; then
     curl --http1.1 --retry 3 --connect-timeout 20 -fL \
-      "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$VERSION.tar.xz" -o "$ARCHIVE.tmp"
+      "$LINUX_MIRROR/linux-$VERSION.tar.xz" -o "$ARCHIVE.tmp"
     mv "$ARCHIVE.tmp" "$ARCHIVE"
 fi
 printf '%s  %s\n' "$SHA" "$ARCHIVE" | sha256sum -c -
