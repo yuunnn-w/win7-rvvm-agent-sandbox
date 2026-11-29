@@ -96,6 +96,11 @@ chown -R 1000:1000 "$STAGE/home/agent"
 if [ ! -e "$STAGE/opt/agent-apk-cache/APKINDEX.tar.gz" ]; then
     : > "$STAGE/etc/apk/repositories"
 fi
+# agent-control reports this through the health channel; without it the host shows "unknown".
+if [ -f "$ROOTFS/etc/alpine-release" ]; then
+    printf 'alpine-%s
+' "$(cat "$ROOTFS/etc/alpine-release")" > "$STAGE/etc/agent-image-release"
+fi
 rm -f "$STAGE"/etc/ssh/ssh_host_*
 EPOCH=${SOURCE_DATE_EPOCH:-0}
 export E2FSPROGS_FAKE_TIME=$EPOCH

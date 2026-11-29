@@ -2,6 +2,37 @@
 
 日期：2026-11-29。以下只记录本次改造实际执行的结果。
 
+## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
+
+以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。
+
+构建与工具链：
+
+- `scripts/build-kernel.sh` 从 kernel.org 取 6.18.62 源码，`defconfig` 加显式开关，产出 `arch/riscv/boot/Image`（该脚本此前从未被真实执行过）。
+- `scripts/build-rvvm.sh linux` / `windows`、`build-linux.sh`、`build-win7.sh` 在固定提交上全部成功。PE 5,541,376 字节，子系统版本 6.0，导入表只有 `advapi32/kernel32/msvcrt/ntdll/userenv/ws2_32`，未命中 `ucrt/vcruntime/libgcc_s/libstdc++` 或已知 Win8+ API；在本机 Windows 上 `agent-vm.exe --version` 输出 `agent-vm 0.3.0`。
+
+镜像构建（首次端到端）：
+
+- `alpine-minirootfs-3.24.4-riscv64.tar.gz` 实测 sha256 与 `docs/SUPPLY_CHAIN.md` 的钉版一致。
+- provisioning 在 qemu-user chroot 中执行，958 秒完成；`apk add` 把预置清单解析为 **1273 个包 / 4578 MiB**，落盘 rootfs 4.7 GiB、86,136 个文件，另有 1.7 GiB 离线修复缓存。
+- 真实安装暴露并修复了四处清单/来宾缺陷：`lapack` 与 openblas 的 `liblapack` 互斥；Alpine 3.24 无 `clang`/`clippy` 包名（应为 `clang22`/`rust-clippy`）；`resize2fs` 属于 `e2fsprogs-extra`；Alpine 的 `gptfdisk` 根本不提供 `sgdisk`，`agent-growdisk` 改用 `sfdisk` + `blockdev`/`last-lba` 校验。
+- `image/build-template.sh` 按磁盘大小推导文件系统尺寸，比 sfdisk 实际创建的分区大 1 MiB，来宾内核直接 `EXT4-fs: bad geometry` panic；改为读回真实分区表。
+
+真实启动（Windows PE）：
+
+- 来宾干净启动到用户态：串口日志中服务错误数为 0；`/etc/network/interfaces` 生效后 `udhcpc` 取得 192.168.0.100；`agent-control: ready`、`sshd [ ok ]`、串口 root shell 可用。
+- 磁盘增长端到端成立：宿主 `create --disk-size-gib 24` 把 raw 从 16 扩到 24 GiB，来宾内 `resize2fs 1.47.4` 执行，`health` 报告 `disk_free_bytes≈17.5 GiB`。
+- 通过的控制面调用：`--version`/`--help`；无参数首启生成 `agent-vm.ini`（2 vCPU/2048 MiB/16 GiB）；缺 image/disk 拒绝启动（rc=3）；`create`；拒绝小于实际占用的容量（rc=3）；`inspect` 报告 used；`backup` → `verify` 正确哈希通过、错误哈希拒绝（rc=8）→ `restore`；`reset` 需要 `--yes`；`start` 后单实例锁拒绝第二个 VM；`health` 返回来宾 JSON；`ports` 显示 `tcp 0.0.0.0:22 0.0.0.0:22 published`，即来宾 sshd 被透明发布到宿主。
+
+未通过 / 待排查：
+
+- **优雅关机没有完成**：`agent-vm stop` 发出 poweroff 后，来宾串口没有任何关机日志，60 秒后宿主返回 `guest shutdown was requested but the instance is still stopping`，VM 进程仍在运行；此后 22 端口的隧道不再接受 SSH 连接。尚未定位根因（来宾 poweroff 路径与仿真环境下的 60 秒预算都要查），因此 `reboot`/`poweroff` 的验收仍挂着。
+- `--console stdio` 的 stdin 先被 U-Boot 消耗：管道输入会打断 autoboot 并被当作 U-Boot 命令解析，已在 `docs/OPERATIONS.md` 说明。
+- 在 Git Bash + 含中文的工作目录里，不带 `--instance` 的 `ports`/`health` 拼出了畸形路径（`\?\D:/\/Code/...`）并失败；带 `--instance` 正常。需要在原生 cmd.exe 下复现确认是否为产品缺陷。
+- 自动化脚本把 `start` 的输出做命令替换捕获时会一直不返回（后台 VM 进程持有继承来的管道句柄）；脚本改为不捕获后正常。
+
+仍未验证：真实 Win7 SP1 交互（双击、控制台、强杀恢复）、真实 NTFS 上的 TRIM/fstrim 效果、长时运行、UDP 客户端识别歧义、多实例压力。
+
 ## 已通过
 
 - 钉版 `nightly-2026-11-28` 下 core／all-features Clippy `-D warnings` 和 25 项单元／集成测试。
@@ -25,7 +56,7 @@
 
 ## 尚未验证
 
-- 使用新模板完整启动 Alpine、原生 sshd/SFTP 和真实 RVVM 自动发布链路。
+- 新模板的优雅关机（stop/poweroff）与重启；启动、网络、发布、扩容链路已在 0.3.0 一节记录为通过。
 - Wine 与真实 Win7 SP1 的双击控制台、reboot、poweroff、后台存活和任务管理器强杀恢复。
 - 真实 NTFS 稀疏与 TRIM。
 - UDP 客户端误识别、复杂服务重启、长期运行和多实例压力测试。
