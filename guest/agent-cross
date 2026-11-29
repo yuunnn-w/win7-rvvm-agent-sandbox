@@ -15,4 +15,6 @@ release=$CHROOT/etc/debian_release
 [ -f "$release" ] || release=$CHROOT/etc/deb.debian.org
 printf 'cross toolchain chroot (%s)\nhost paths are visible; exit returns to the guest\n' \
     "$(cat "$release" 2>/dev/null || echo unknown)"
-exec chroot "$CHROOT" /bin/bash -l
+# Same reason as chroot-tool: the working directory has no name inside the new root
+# until we enter it by path.
+exec chroot "$CHROOT" /bin/sh -c 'cd "$1" 2>/dev/null || cd /; exec /bin/bash -l' agent-cross "$PWD"
