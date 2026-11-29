@@ -15,7 +15,7 @@
 9. 硬件优先级为显式命令行 > agent-vm.ini > 内置默认值。不要在盘内增加隐藏硬件元数据。
 10. 无参数首次运行只生成同目录配置；没有 image/disk 时拒绝启动；已有 disk 优先，缺失 disk 才需要 image 创建。
 11. 配置相对路径以配置目录为基准；仅镜像时在 exe 的 disk/ 下派生工作盘并回写 disk。
-12. 新模板使用 GPT；旧 MBR 兼容。raw 扩容由 Linux sgdisk/growpart/resize2fs 消费，不在宿主实现私有分区逻辑。
+12. 新模板使用 GPT；旧 MBR 兼容。raw 扩容由 Linux sfdisk/growpart/resize2fs 消费（Alpine 的 gptfdisk 不提供 sgdisk），不在宿主实现私有分区逻辑。
 13. 无参数控制台与后台服务分离，已有 VM 只附加 root SSH；poweroff 退出控制台，reboot 复用 RVVM 原生 reset 并重连。
 14. 全局锁＋工作盘锁禁止双 VM，强杀后不删除锁；只信任通过控制通道验证的实例记录。不能保证强杀时未落盘数据。
 15. 启动容量必须 >= raw／文件系统逻辑容量和 ext4 实际已用空间的 120%，按 MBR/GPT 分区偏移检查。

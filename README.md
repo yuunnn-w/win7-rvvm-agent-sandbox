@@ -46,7 +46,7 @@ agent-vm.exe run --cpus 4 --memory-mib 4096
 agent-vm.exe start --disk-size-gib 32
 ```
 
-命令行只影响本次运行，不回写硬件默认值。`disk_size_gib` 用于新盘；已有盘只有显式传 `--disk-size-gib` 才扩展，且绝不缩小。若配置或命令行容量小于当前 raw 文件／文件系统逻辑容量，或小于 ext4 实际已用空间的 120%，启动前直接报错。`inspect` 可查看实际已用量和所需最低容量。raw 文件扩展后，来宾启动服务使用 Linux 自带 `sgdisk`、`growpart`、`resize2fs` 扩展 GPT/MBR 分区和 ext4。
+命令行只影响本次运行，不回写硬件默认值。`disk_size_gib` 用于新盘；已有盘只有显式传 `--disk-size-gib` 才扩展，且绝不缩小。若配置或命令行容量小于当前 raw 文件／文件系统逻辑容量，或小于 ext4 实际已用空间的 120%，启动前直接报错。`inspect` 可查看实际已用量和所需最低容量。raw 文件扩展后，来宾启动服务使用 Linux 自带工具（`sfdisk` 归位备份 GPT、`growpart`、`resize2fs`）扩展 GPT/MBR 分区和 ext4。
 
 新模板使用 GPT，旧 MBR 工作盘仍可启动。项目没有隐藏的盘内硬件元数据。
 

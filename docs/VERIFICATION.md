@@ -26,7 +26,12 @@
 
 未通过 / 待排查：
 
-- **优雅关机没有完成**：`agent-vm stop` 发出 poweroff 后，来宾串口没有任何关机日志，60 秒后宿主返回 `guest shutdown was requested but the instance is still stopping`，VM 进程仍在运行；此后 22 端口的隧道不再接受 SSH 连接。尚未定位根因（来宾 poweroff 路径与仿真环境下的 60 秒预算都要查），因此 `reboot`/`poweroff` 的验收仍挂着。
+- **优雅关机仍未通过**（已修一处，根因未定位）：
+  - 已确认并修复：`agent-control` 执行的是 `sh -c "sync; poweroff"`，busybox 的 `poweroff` 在 `/sbin`（不在该服务的 PATH 中），`check=False` 又把失败吞掉，所以来宾毫无动静。现在改为 `/sbin/poweroff` 并在失败时写串口。
+  - 修复后复测仍不通过：`stop` 等待 276 秒（新预算 300 秒）后超时，VM 进程存活，`health` 仍返回 JSON，串口里既没有关机日志也没有新加的失败诊断——即来宾没有执行到失败分支。剩余怀疑点是控制通道的连接模型（`tunnel()` 会独占该连接的处理循环）与 RVVM 对 Linux 触发 poweroff 的观察；`reboot` 同理未验收。
+  - 对照证据：从 U-Boot 命令行执行 `poweroff` 时，`agent-vm` 能正常观察到退出（`agent-vm: stopped; ...`）。所以宿主侧的退出监听本身是通的，问题在来宾内部的下发路径。
+- **端口冲突路径已验证有效**：宿主 22 被占用时，串口出现 `agent-control: host tcp 0.0.0.0:22 port conflict; stopped guest pid(s) 700`，只停掉来宾 sshd，VM 与控制通道继续工作 ✓（AGENTS.md 原则 6）。
+- 观察到的隧道不稳定：长时间运行后对已发布 22 端口的连接会立刻被关闭（有时能完成与来宾 OpenSSH 10.3 的密钥交换，有时连接建立即断开）。需要独立复现，可能与上面的连接模型相关。
 - `--console stdio` 的 stdin 先被 U-Boot 消耗：管道输入会打断 autoboot 并被当作 U-Boot 命令解析，已在 `docs/OPERATIONS.md` 说明。
 - 在 Git Bash + 含中文的工作目录里，不带 `--instance` 的 `ports`/`health` 拼出了畸形路径（`\?\D:/\/Code/...`）并失败；带 `--instance` 正常。需要在原生 cmd.exe 下复现确认是否为产品缺陷。
 - 自动化脚本把 `start` 的输出做命令替换捕获时会一直不返回（后台 VM 进程持有继承来的管道句柄）；脚本改为不捕获后正常。

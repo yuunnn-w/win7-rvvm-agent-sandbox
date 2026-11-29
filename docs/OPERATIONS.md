@@ -23,9 +23,11 @@ agent-vm.exe stop
 
 实例文件默认与工作盘同目录。实例命令读取同一 `agent-vm.ini` 查找当前 disk；多实例可显式传 `--config FILE` 或 `--instance FILE`。命令行硬件参数仅本次生效，不写入硬盘或配置默认值。
 
-配置中的 `disk_size_gib` 只确定新盘大小；已有盘必须显式传 `--disk-size-gib` 才扩容。容量若小于当前 raw 文件或文件系统逻辑容量，或小于 ext4 实际已用空间的 120%（字节级向上取整），启动前拒绝。`inspect` 输出 `guest_fs_used_bytes` 和 `guest_minimum_120_percent_bytes` 供核对。宿主只扩展 raw sparse 文件，来宾启动时由原生 `sgdisk`（GPT）、`growpart` 和 `resize2fs` 扩展分区和文件系统；不允许缩小。新盘容量验证失败会删除刚创建的半成品。
+配置中的 `disk_size_gib` 只确定新盘大小；已有盘必须显式传 `--disk-size-gib` 才扩容。容量若小于当前 raw 文件或文件系统逻辑容量，或小于 ext4 实际已用空间的 120%（字节级向上取整），启动前拒绝。`inspect` 输出 `guest_fs_used_bytes` 和 `guest_minimum_120_percent_bytes` 供核对。宿主只扩展 raw sparse 文件，来宾启动时由原生 `sfdisk`（GPT 备份表归位）、`growpart` 和 `resize2fs` 扩展分区和文件系统；不允许缩小。新盘容量验证失败会删除刚创建的半成品。
 
 `--network off` 只用于不需要网络的前台救援。后台管理和自动端口发布需要网络开启。
+
+`stop` 通过私有控制通道请来宾关机，然后等待实例记录消失，预算 300 秒：模拟硬件上完整的 OpenRC 关机加上脏页回写会比 native 慢得多。超时并不等于没生效——先 `health` 确认来宾是否还在响应；确实卡住时才用任务管理器结束进程，此时不保证未落盘的数据。
 
 ## 2. WSL 式控制台
 
