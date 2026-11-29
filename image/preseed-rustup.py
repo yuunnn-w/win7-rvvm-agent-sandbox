@@ -160,6 +160,9 @@ def record(rootfs):
     script = [
         "set -eu",
         f"export RUSTUP_HOME={RUSTUP_HOME} CARGO_HOME={CARGO_HOME} PATH={CARGO_HOME}/bin:$PATH",
+        # Only used if rustup decides it must look something up; the toolchains are
+        # already on disk, so this normally costs no traffic at all.
+        f"export RUSTUP_DIST_SERVER={dist_base()} RUSTUP_UPDATE_ROOT={dist_base()}/rustup",
         "test -x /usr/bin/rustup-init || { echo 'rustup-init missing: install the rustup package'; exit 1; }",
         "/usr/bin/rustup-init -y --no-modify-path --profile minimal --default-toolchain none",
         "rustup set auto-self-update disable || true",
