@@ -12,19 +12,20 @@
 默认 16 GiB（`agent-vm.ini` 生成值、内置默认值、`image/build-template.sh` 的
 `AGENT_VM_DISK_SIZE_GIB` 三处一致）。理由：
 
-- 实测预置内容占用：工具链 rootfs 约 4.5 GiB + 离线 apk 缓存 1.7 GiB +
-  Windows 交叉 chroot 约 0.6 GiB + 预置 Rust 工具链约 1.5 GiB ⇒ 约 8.5 GiB 起步。
-  8 GiB 默认值连预置内容都装不下（启动门禁要求容量 ≥ 已用的 120%）。
-- 稀疏文件的逻辑容量不预占实际磁盘：16 GiB 模板实际写入约等于内容大小。
-- 剩余空间是给 git clone、node_modules、target/、容器镜像留的——这些才是断网开发机
-  真正会填满磁盘的东西。
+- 实测完整预置内容的占用（0.3.0 增补后）：`guest_fs_used_bytes` = 10.3 GiB，其中
+  工具链 rootfs + 离线 apk 缓存约 5.6 GiB、Windows 交叉 chroot 1.2 GiB、
+  预置 Rust 工具链 2.0 GiB、x86_64 Linux 两套 sysroot 0.1 GiB。启动门禁要求容量
+  ≥ 已用的 120% = 12.4 GiB，16 GiB 通过并留下约 5.7 GiB 工作区。
+- 稀疏文件的逻辑容量不预占实际磁盘：16 GiB 模板在 NTFS 上实际只写入约 11 GiB。
+- 剩余空间是给 git clone、node_modules、target/ 留的——这些才是断网开发机真正会填满磁盘的东西。
 
 ## 被否决的方案与代价
 
-- **32 GiB 更宽松**：没有实质代价（仍是稀疏），但把"用多少占多少"的错觉放大了，
-  而且 `backup`/`restore` 的窗口按逻辑容量估算，容易让人误判耗时。16 GiB 不够时
-  `create --disk-size-gib` 与来宾内自动 `resize2fs` 已经打通并实测过 16→24 GiB。
-- **4 GiB 精简**：省的是虚拟数字，不是真实字节，却会立刻撞上门禁。
+- **24/32 GiB 默认**：真实占用不变（仍是稀疏），但把"用多少占多少"的错觉放大，
+  并且 `backup`/`restore` 的窗口按逻辑容量估算，容易让人误判耗时。需要更大工作区时
+  `create --disk-size-gib 32` 与来宾内自动 `resize2fs` 已经打通（实测 16→24 GiB）。
+  预置内容再涨到超过 13 GiB 时，应当重新审视这个默认值而不是让用户手动扩容。
+- **4/8 GiB 精简**：省的是虚拟数字，不是真实字节，却会立刻撞上门禁。
 
 ## 验证方式
 

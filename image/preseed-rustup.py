@@ -262,7 +262,11 @@ def guest_wrappers(rootfs):
     bindir = os.path.join(rootfs, "usr/local/bin")
     os.makedirs(bindir, exist_ok=True)
     for shim in ("rustup", "cargo", "rustc", "rustfmt", "cargo-fmt", "cargo-clippy"):
-        if not os.path.exists(os.path.join(rootfs, CARGO_HOME.lstrip("/"), "bin", shim)):
+        # rustup-init runs inside the rootfs and links its shims to /usr/bin/rustup-init
+        # — a path that only resolves inside the guest. From the build host the link is
+        # dangling, so lexists is the right test: the shim is there, its target is just
+        # not visible from here.
+        if not os.path.lexists(os.path.join(rootfs, CARGO_HOME.lstrip("/"), "bin", shim)):
             continue
         path = os.path.join(bindir, shim)
         with open(path, "w", encoding="utf-8") as out:
