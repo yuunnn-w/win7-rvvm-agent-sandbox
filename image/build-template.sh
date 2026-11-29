@@ -92,10 +92,19 @@ export E2FSPROGS_FAKE_TIME=$EPOCH
 find "$STAGE" -xdev -exec touch -h -d "@$EPOCH" {} +
 truncate -s "${DISK_GIB}G" "$OUTPUT"
 printf 'label: gpt\nlabel-id: 6A6B3C6E-0F4D-4F5A-9E8A-7A16B37B8F01\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk -q "$OUTPUT"
-truncate -s "$((DISK_GIB * 1024 - 1))M" "$PART"
+# Size the filesystem from the partition sfdisk actually created. Deriving it from
+# the disk size is wrong: the tail is reserved for the backup GPT, so the fs ends
+# up 1 MiB larger than the partition and the guest kernel refuses to mount it
+# (EXT4-fs: bad geometry).
+TABLE=$(sfdisk -d "$OUTPUT")
+START=$(printf '%s\n' "$TABLE" | sed -n 's/.*start=[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)
+SECTORS=$(printf '%s\n' "$TABLE" | sed -n 's/.*size=[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -1)
+[ -n "$START" ] && [ -n "$SECTORS" ] || { echo 'cannot read back the partition table' >&2; exit 1; }
+[ $((START % 2048)) -eq 0 ] || { echo 'partition start is not 1 MiB aligned' >&2; exit 1; }
+truncate -s "$((SECTORS * 512))" "$PART"
 mkfs.ext4 -q -F -m 0 -i 65536 -U 6a6b3c6e-0f4d-4f5a-9e8a-7a16b37b8f01 \
   -E hash_seed=6a6b3c6e-0f4d-4f5a-9e8a-7a16b37b8f01 -d "$STAGE" "$PART"
-dd if="$PART" of="$OUTPUT" bs=1M seek=1 conv=sparse,notrunc status=none
+dd if="$PART" of="$OUTPUT" bs=1M seek=$((START / 2048)) conv=sparse,notrunc status=none
 rm -rf "$STAGE" "$PART"
 chmod 444 "$OUTPUT"
 sha256sum "$OUTPUT" > "$OUTPUT.sha256"
