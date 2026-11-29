@@ -116,7 +116,9 @@ def install_bundle(archive, prefix):
         if not os.path.exists(installer):
             sys.exit(f"{archive} has no install.sh")
         subprocess.run(
-            ["sh", installer, "--prefix", prefix, "--disable-sudo"],
+            # rust-installer takes --prefix=PATH (equals form) and has no --disable-sudo;
+            # --disable-ldconfig keeps it from touching the build host's cache.
+            ["sh", installer, f"--prefix={prefix}", "--disable-ldconfig"],
             check=True, stdout=subprocess.DEVNULL,
         )
     finally:
