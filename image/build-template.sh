@@ -133,7 +133,10 @@ EPOCH=${SOURCE_DATE_EPOCH:-0}
 export E2FSPROGS_FAKE_TIME=$EPOCH
 find "$STAGE" -xdev -exec touch -h -d "@$EPOCH" {} +
 truncate -s "${DISK_GIB}G" "$OUTPUT"
-printf 'label: gpt\nlabel-id: 6A6B3C6E-0F4D-4F5A-9E8A-7A16B37B8F01\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4\n' | sfdisk -q "$OUTPUT"
+# The partition UUID has to be pinned as well as the disk label id: sfdisk generates a
+# random one per run, which changes the partition array, its CRC and the GPT header CRC
+# — two builds of the same rootfs then differ in the first bytes of the image.
+printf 'label: gpt\nlabel-id: 6A6B3C6E-0F4D-4F5A-9E8A-7A16B37B8F01\nstart=2048, type=0FC63DAF-8483-4772-8E79-3D69D8477DE4, uuid=6A6B3C6E-0F4D-4F5A-9E8A-7A16B37B8F02\n' | sfdisk -q "$OUTPUT"
 # Size the filesystem from the partition sfdisk actually created. Deriving it from
 # the disk size is wrong: the tail is reserved for the backup GPT, so the fs ends
 # up 1 MiB larger than the partition and the guest kernel refuses to mount it
