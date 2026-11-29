@@ -52,12 +52,16 @@ cmake -B build-win -DCMAKE_TOOLCHAIN_FILE=/opt/mingw/toolchain-x86_64-w64-mingw3
 
 ```sh
 cargo build --release --target x86_64-unknown-linux-musl   # 目标 std 已预置
-cargo build --release --target x86_64-pc-windows-gnu       # 链接走 chroot 的 mingw
-# Win7：与 scripts/build-win7.sh 同一条路线（tier 3 目标，只能用 nightly + build-std）
+cargo build --release --target x86_64-unknown-linux-gnu     # glibc 目标，链接走 x86_64-linux-gnu-cc
+
+# Windows：tier-1 的 x86_64-pc-windows-gnu 能编译链接，但预编译 std 导入的是 Win8+ API
+# （实测：WaitOnAddress、WakeByAddress*、GetSystemTimePreciseAsFileTime、ProcessPrng），
+# 所以它只适合 Win10+。要 Win7 必须用 tier-3 的 win7 目标 + 从源码编译 std：
 cargo +nightly-2026-11-28 build --release \
   --target x86_64-win7-windows-gnu -Z build-std=std,panic_abort
 ```
 
+两种产物都可以用 `win7-check` 核对——上面那条正是本项目 `scripts/build-win7.sh` 用的路线。
 链接器与 flags 在 `/opt/cargo/config.toml` 里配好了，不需要每条命令重复指定。
 
 ## 4. Go / JVM / 脚本
