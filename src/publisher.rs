@@ -420,6 +420,13 @@ fn tunnel_request(key: &ServiceKey) -> Json {
 }
 
 fn spawn_tcp(control_port: u16, key: &ServiceKey, external: TcpStream) {
+    // The listener is non-blocking so the poll loop can drain it, but on Windows an
+    // accepted socket inherits that mode: io::copy would fail with WouldBlock at once
+    // and every published connection would close immediately.
+    if let Err(error) = external.set_nonblocking(false) {
+        eprintln!("agent-vm: cannot set the published connection blocking: {error}");
+        return;
+    }
     let key = key.clone();
     let _ = std::thread::Builder::new()
         .name("agent-vm-tcp".into())
