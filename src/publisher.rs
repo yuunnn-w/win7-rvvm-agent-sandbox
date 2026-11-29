@@ -66,6 +66,7 @@ impl Drop for UdpClient {
 }
 
 struct Conflicted {
+    first_seen: Instant,
     last_attempt: Instant,
     reason: String,
     stopped: bool,
@@ -77,7 +78,20 @@ pub struct Publisher {
 }
 
 impl Publisher {
+    /// A host port can be briefly unavailable: a killed VM keeps its listener reserved on
+    /// Windows for minutes, and another program may be restarting. Stop the owning guest
+    /// service only after the conflict outlives this grace period.
+    const DEFAULT_GRACE: Duration = Duration::from_secs(120);
+
     pub fn start(control_port: u16, status_path: PathBuf) -> Result<Self> {
+        Self::start_with_grace(control_port, status_path, Self::DEFAULT_GRACE)
+    }
+
+    pub fn start_with_grace(
+        control_port: u16,
+        status_path: PathBuf,
+        grace: Duration,
+    ) -> Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
@@ -89,6 +103,7 @@ impl Publisher {
                     stop: thread_stop,
                     published: BTreeMap::new(),
                     conflicts: BTreeMap::new(),
+                    conflict_grace: grace,
                 };
                 worker.run();
             })
@@ -115,6 +130,7 @@ struct Worker {
     stop: Arc<AtomicBool>,
     published: BTreeMap<ServiceKey, Published>,
     conflicts: BTreeMap<ServiceKey, Conflicted>,
+    conflict_grace: Duration,
 }
 
 impl Worker {
@@ -231,7 +247,13 @@ impl Worker {
                 Err(error) => {
                     let conflict = error.kind() == std::io::ErrorKind::AddrInUse;
                     let reason = format!("cannot bind host {}: {}", address, error);
-                    if conflict {
+                    let (first_seen, already_stopped) = match self.conflicts.get(&key) {
+                        Some(state) => (state.first_seen, state.stopped),
+                        None => (Instant::now(), false),
+                    };
+                    let stop_service =
+                        conflict && !already_stopped && first_seen.elapsed() >= self.conflict_grace;
+                    if stop_service {
                         let request = Json::object([
                             ("op", Json::string("kill")),
                             ("service", service.to_json()),
@@ -248,6 +270,8 @@ impl Worker {
                                 reason, kill_error.message
                             ),
                         }
+                    } else if conflict {
+                        eprintln!("agent-vm: {}; retrying the bind", reason);
                     } else {
                         eprintln!(
                             "agent-vm: {}; will retry without stopping the guest",
@@ -257,9 +281,10 @@ impl Worker {
                     self.conflicts.insert(
                         key,
                         Conflicted {
+                            first_seen,
                             last_attempt: Instant::now(),
                             reason,
-                            stopped: conflict,
+                            stopped: already_stopped || stop_service,
                         },
                     );
                 }
@@ -364,7 +389,7 @@ impl Worker {
                     Json::string(if conflict.stopped {
                         "guest-stopped-host-conflict"
                     } else {
-                        "host-publish-error"
+                        "host-port-conflict-retrying"
                     }),
                 ),
                 ("error", Json::string(&conflict.reason)),
@@ -584,7 +609,10 @@ mod tests {
         let children = Children(vec![first_service, second_service, agent]);
         std::thread::sleep(Duration::from_millis(250));
         let status = directory.join("ports.json");
-        let publisher = Publisher::start(control_port, status.clone()).unwrap();
+        let publisher =
+            Publisher::start_with_grace(control_port, status.clone(), Duration::ZERO).unwrap();
+        // The conflict path is exercised with no grace period so the documented stop
+        // behaviour stays observable in a test.
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             if let Ok(value) = read_status(&status) {
