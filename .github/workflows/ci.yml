@@ -9,7 +9,6 @@ permissions:
 
 jobs:
   core:
-    if: hashFiles('Cargo.toml') != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +20,6 @@ jobs:
         run: find scripts image -name '*.sh' -type f -exec sh -n {} +
 
   win7-pe:
-    if: hashFiles('Cargo.toml') != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
