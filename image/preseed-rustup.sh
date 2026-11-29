@@ -21,11 +21,18 @@ NIGHTLY=${AGENT_RUST_NIGHTLY:-nightly-2026-11-28}
 TARGETS=${AGENT_RUST_TARGETS:-"x86_64-pc-windows-gnu x86_64-pc-windows-gnullvm x86_64-unknown-linux-musl x86_64-unknown-linux-gnu"}
 ARCH=$(uname -m)
 [ "$ARCH" = riscv64 ] || echo "warning: running on $ARCH, the image is riscv64" >&2
-command -v rustup >/dev/null || { echo "install the rustup package first" >&2; exit 1; }
+# Alpine 的 rustup 包只装 rustup-init（引导程序），没有 `rustup` 命令本身。
+# 先用它把 rustup 与各 shim 装进 CARGO_HOME，后面的操作用同一个入口。
+RUSTUP=$(command -v rustup 2>/dev/null || true)
+if [ -z "$RUSTUP" ] && [ -x /usr/bin/rustup-init ]; then
+    /usr/bin/rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+    RUSTUP=$CARGO_HOME/bin/rustup
+fi
+[ -x "$RUSTUP" ] || { echo "no rustup (or /usr/bin/rustup-init) in the image: install the rustup package" >&2; exit 1; }
 
-rustup set auto-self-update disable || true
-rustup toolchain install "$STABLE" --profile minimal
-rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+"$RUSTUP" set auto-self-update disable || true
+"$RUSTUP" toolchain install "$STABLE" --profile minimal
+"$RUSTUP" toolchain install "$NIGHTLY" --profile minimal --component rust-src
 for target in $TARGETS; do
     # windows 的 *-win7-windows-gnu 是 tier 3 目标，只能用 nightly + -Z build-std，
     # 不需要预下载 std；其余目标用预编译 std。

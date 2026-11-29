@@ -18,7 +18,9 @@
    解出 Alpine x86_64 的 musl sysroot 与 Debian 的 amd64-cross glibc sysroot，并安装
    `x86_64-linux-{musl,gnu}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
    clang22/lld22 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
-6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）`chroot "$ROOTFS" /bin/sh /tmp/preseed-rustup.sh`：
+6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）把 `image/preseed-rustup.sh` 复制到
+   **rootfs 的 `/root/`**（provisioning 结尾会清空 `/tmp`），然后
+   `chroot "$ROOTFS" /bin/sh /root/preseed-rustup.sh`：
    预置 stable 与钉住的 nightly（含 `rust-src`）、Windows 与 x86_64-Linux 目标 std，写
    `/opt/cargo/config.toml`（交叉链接器），并在 `/usr/local/bin` 放 rustup 包装命令。
    实际预置内容记录在镜像的 `/etc/agent-rust-toolchains.txt`。
