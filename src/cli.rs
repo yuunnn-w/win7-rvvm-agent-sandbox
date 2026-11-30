@@ -187,7 +187,10 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
             }
             "--network" => config.network = cursor.text(&flag)?.parse()?,
             "--console" => config.console = cursor.text(&flag)?.parse()?,
-            "--console-log" => config.console_log = cursor.path(&flag)?,
+            "--console-log" => {
+                config.console_log = cursor.path(&flag)?;
+                config.console_log_explicit = true;
+            }
             "--console-log-limit-mib" => {
                 config.console_log_limit = number::<u64>(cursor.text(&flag)?, &flag)?
                     .checked_mul(1024 * 1024)
@@ -730,6 +733,64 @@ mod tests {
         assert_eq!(config.hardware.memory_mib, 4096);
         assert_eq!(config.hardware.disk_size_gib, 32);
         let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn serial_log_belongs_to_the_disk_not_the_directory() {
+        // Two work disks in one directory must not open the same console log: Windows refuses
+        // the second TRUNC while a just-stopped VM still holds the file, and that showed up as
+        // `file serial initialization failed` in the CLI matrix.
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-serial-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let first = directory.join("a.img");
+        let second = directory.join("b.img");
+        for disk in [&first, &second] {
+            std::fs::write(disk, b"disk").unwrap();
+        }
+        let mut cursor = Cursor::new(vec![
+            OsString::from("--image"),
+            directory.join("template.img").into_os_string(),
+            OsString::from("--disk"),
+            second.clone().into_os_string(),
+        ]);
+        use crate::config::sibling_with_suffix;
+        let config = run_options(&mut cursor).expect("derive serial log");
+        assert_eq!(
+            config.console_log,
+            sibling_with_suffix(&second, ".serial.log")
+        );
+        assert_ne!(
+            config.console_log,
+            sibling_with_suffix(&first, ".serial.log")
+        );
+
+        // An explicit --console-log still wins, in either argument order.
+        let named = directory.join("nested").join("custom.log");
+        for order in [
+            vec!["--disk", "--console-log"],
+            vec!["--console-log", "--disk"],
+        ] {
+            let mut arguments = vec![
+                OsString::from("--image"),
+                directory.join("template.img").into_os_string(),
+            ];
+            if order[0] == "--disk" {
+                arguments.push(OsString::from("--disk"));
+                arguments.push(first.clone().into_os_string());
+                arguments.push(OsString::from("--console-log"));
+                arguments.push(named.clone().into_os_string());
+            } else {
+                arguments.push(OsString::from("--console-log"));
+                arguments.push(named.clone().into_os_string());
+                arguments.push(OsString::from("--disk"));
+                arguments.push(first.clone().into_os_string());
+            }
+            let mut cursor = Cursor::new(arguments);
+            let config = run_options(&mut cursor).expect("explicit console log");
+            assert_eq!(config.console_log, named, "order {order:?}");
+        }
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]

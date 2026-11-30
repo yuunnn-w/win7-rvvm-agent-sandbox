@@ -81,6 +81,8 @@ pub struct RunConfig {
     /// Set when the instance path came from `--instance-file`, so deriving one from the
     /// work disk must not replace it.
     pub instance_explicit: bool,
+    /// Set when `--console-log` named the file, so deriving paths from the work disk keeps it.
+    pub console_log_explicit: bool,
     pub attach_console: bool,
     pub console_settings: Option<crate::settings::Settings>,
 }
@@ -88,24 +90,23 @@ pub struct RunConfig {
 impl Default for RunConfig {
     fn default() -> Self {
         let disk = PathBuf::from("agent-work.img");
+        let instance_file = sibling_with_suffix(&disk, ".instance.json");
         Self {
             image: PathBuf::from("agent-template.img"),
-            instance_file: sibling_with_suffix(&disk, ".instance.json"),
-            ports_file: sibling_with_suffix(
-                &sibling_with_suffix(&disk, ".instance.json"),
-                ".ports.json",
-            ),
+            console_log: sibling_with_suffix(&disk, ".serial.log"),
+            instance_file: instance_file.clone(),
+            ports_file: sibling_with_suffix(&instance_file, ".ports.json"),
             disk,
             hardware: crate::settings::Hardware::default(),
             expand_disk: None,
             network: NetworkMode::On,
             console: ConsoleMode::File,
-            console_log: PathBuf::from("logs/serial.log"),
             console_log_limit: 16 * 1024 * 1024,
             ephemeral: false,
             settings_file: None,
             image_explicit: false,
             disk_explicit: false,
+            console_log_explicit: false,
             instance_explicit: false,
             attach_console: false,
             console_settings: None,
@@ -118,13 +119,19 @@ impl RunConfig {
         self.disk = path.clone();
         self.instance_file = sibling_with_suffix(&path, ".instance.json");
         self.ports_file = sibling_with_suffix(&self.instance_file, ".ports.json");
+        // The serial log belongs to a disk, not to the current directory: two work disks in one
+        // directory must not open the same file, because Windows refuses the second TRUNC while
+        // a just-stopped VM still holds it.
+        if !self.console_log_explicit {
+            self.console_log = sibling_with_suffix(&path, ".serial.log");
+        }
     }
 
     /// Create the directory that will receive the serial log.
     ///
-    /// The default console log is `logs/serial.log` under the working directory, and a fresh
-    /// working directory has no `logs/` in it. Without this the emulator only reports
-    /// "file serial initialization failed", which does not say what is missing.
+    /// The default path sits next to the work disk, so its directory already exists; an explicit
+    /// `--console-log` may still name a directory that is not there, and the emulator only says
+    /// "file serial initialization failed" without naming the cause.
     pub fn prepare_console_log(&self) -> Result<()> {
         if self.console != ConsoleMode::File {
             return Ok(());

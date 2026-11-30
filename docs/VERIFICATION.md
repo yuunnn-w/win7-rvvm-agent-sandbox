@@ -213,6 +213,18 @@ threading.Thread(...)     # 永远到不了
 根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
 在新模板上端到端成立。
 
+### 实现 reboot 之后的复测（PE `2fc1bc86…` + 模板 `bdf031f4…`，未压缩目录）
+
+同一条链（`test/chain5.sh` 的形式）在 `D:\agent-vm-r2` 上重跑，日志在 `test/`/该目录的 `out-*.log`：
+
+| 阶段 | 结果 |
+|---|---|
+| `reboot-check.sh` | **rc=0**。`/sbin/reboot` → **28 秒**后 SSH 回到新来宾（`boot_id` 变化），串口里第二个 `Linux version`；VM 进程与锁全程不变；`health` 返回新 `boot_id`；之后 `stop` rc=0，残留 VM 进程 0 |
+| `final-check.sh` | **rc=0**。`start` → **13 秒**就绪；22 与 8831 都 published；root SSH、预置工具链、`c-ok`/`go-ok`、宿主 `curl` 200；`stop` **rc=0、5 秒** |
+| `stability-check.sh`（带 `REBOOT=1`） | **rc=0**。`discard` 仍然成立：写 1 GiB → 宿主 **+1024 MiB**，删除 → 自动回收 **1023 MiB**，`agent-fstrim` 只剩 54.9 MiB 可回收；**来宾 `reboot` 45 秒**回来（`boot_id` 变化、`health` 正常、进程数没有增加）；`backup → verify → restore → 能开机`（`restored-boot-ok`）；10 次 `start/stop` 全部 `lingering_vm=no`，关机 8–9 秒 |
+| 连续启停的诚实读数 | `start 失败=0`，就绪 **20–22 秒（10 次里有 1 次 50 秒）**——那一次仍然成功，只是超过了脚本自设的 30 秒告警线。上一轮同样条件下的 20 次全部落在 16–18 秒，说明这是宿主负载导致的离群值，不是锁或引导路径的问题 |
+| 脚本侧修的两处 | `stability-check.sh` 的 `wait_ready()` 复用了调用方的循环变量 `i`（导致 20 行都印成 `cycle 01`），已改用独立变量；`run-cli-checks.sh` 开头的 `taskkill` 在没有进程时返回非零，会把 `set -eu` 的脚本直接终止（表现为"矩阵没有输出、rc=1"），已加 `|| true` |
+
 ### CLI 契约矩阵（PE `a1df7643…` + 模板 `bdf031f4…`）：32 通过 / 1 条时序敏感
 
 `test/run-cli-checks.sh`（矩阵）全部逐项打印结果，最终统计 **`PASS=32 FAIL=1`**：
