@@ -573,6 +573,65 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 - tag 停在 `cfdad44`，`main` 在它之后只有文档/CI 加固类提交。发布物里的这份报告因此不含对它自己的这段记录。
 - 发布说明里保留的那句话仍然成立：**真实 Win7 SP1 上的交互未验证**。
 
+## 0.4.0（2026-12-01 凌晨）：各语言生态一次装全，默认工作盘 24 GiB
+
+环境同前：Windows 10/11 宿主 + WSL2 Ubuntu 构建链 + 真实 RVVM 来宾。**不是真实 Win7 SP1。**
+运行目录 `D:\agent-vm-eco`（新建后用 PowerShell 里的 `compact /u` 去掉目录级压缩标志；
+`Get-Item` 属性从 `Directory, Compressed` 变成 `Directory` 才算掉——`D:\` 根目录本身带压缩标志，
+新目录会继承它，直接 `compact.exe /u` 从 Git Bash 调用会被路径转换吃掉）。
+
+### 固定输入
+
+- 内核与固件不变（`linux-6.18.65`，`fw_payload.bin 2026.01`），本轮没有改任何内核开关。
+- 发行版快照不变：Alpine **v3.24** riscv64，TUNA 的 main+community。
+- 预置清单：`image/agent-dev-packages.txt` **405 条**，`image/check-packages.py` 对 v3.24 索引全部解析通过；
+  新增 `image/agent-npm-packages.txt`（9 条，全局 CLI）与 `image/agent-npm-offline.txt`（53 条，前端库），
+  同一个脚本按 `name@version` 的 **tarball URL 逐个 HEAD**，两个 registry（npmjs 与 npmmirror）都验证过。
+
+### 镜像规模（实测，同一条流水线）
+
+| 项 | 值 |
+|---|---|
+| provisioning 解析并安装 | **2009 个包 / 6125.3 MiB**（上一版是 1340 / 5103.7 MiB） |
+| Node 全局 CLI | 9 个，实测版本：eslint 10.16.0、prettier 3.10.1、**tsc 7.0.2**、vite 7.3.8、tsx 4.23.15、nodemon 3.1.14、c8 12.0.0、ncu 23.1.1、http-server 14.1.1；旧一轮的 ts-node 被撤销（清单是唯一真相） |
+| Node 离线缓存 | `/root/.npm` 实测 **511 MB**（53 个库连同依赖，509 个包一次装完用时 2 分钟，在 qemu-user chroot 里） |
+| 版本记录 | `/etc/agent-packages.txt`(2009) / `/etc/agent-npm-packages.txt`(9) / `/etc/agent-npm-offline.txt`(53) |
+| 模板文件 | **24 GiB 逻辑 / 13 GB 分配**；`fs_total=24.00 GiB`，**`fs_used=12.49 GiB`**，打包时 `cp: error` 计数 = 0 |
+| 容量门禁算术 | 工作盘首启再加 2 GiB swapfile → 已用 **14.49 GiB**，120% = **17.39 GiB** > 16 GiB ⇒ 16 GiB 开不了机；24 GiB 通过（`docs/adr/0006`） |
+| PE | `e3056b6e0585138e3b96e595e35375e2636e8eaf022afb3c20646da7aedd1e2c`（5,549,056 字节，HEAD `ff39719`；PHP 修正后的最终 PE 见本节末尾）；本机 `--version` 实测输出 `agent-vm 0.4.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll` |
+| 门禁 | `cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **39 项全过** |
+
+### 各阶段结果（`test/chain24.sh`，PE `e3056b6e…` + 模板 `d33e8ac3…`）
+
+| 阶段 | 结果 |
+|---|---|
+| `caps-check.sh`（能力门槛） | **17 PASS / 1 FAIL**，与 0.3.1 同一份清单：TUN/bridge/veth/WireGuard、`iptables -t nat` MASQUERADE、`ip_forward`、loop、swap 第一次与第二次启动都启用、编译链可用。来宾内 `pkgs=2009`、`fs_used=15G`（含 2 GiB swapfile）、`swap_mib=2097148`。唯一 FAIL 仍是那条已知限制：装 NAT 规则会间歇打断承载命令的 SSH 连接（见 0.3.1 的"一次追因"） |
+| CLI 契约矩阵 | **`sh run-cli-checks.sh` rc=0，PASS=44 / FAIL=0**。新断言都在里面：`version reports 0.4.0`、无参数首启写出的 ini 里 `disk_size_gib = 24`、`create` 出 24 GiB 工作盘、`refuse undersized disk`（`--disk-size-gib 1`）、`inspect` 报 used、backup/verify/restore/reset、单实例锁、`--instance-file`、**同盘 stop→start**、8 条并发、64 MiB 长连接、UDP 映射、`--ephemeral` 清理 |
+| 工具清单（矩阵第 7 段，真实来宾） | 逐项输出版本：`python`/`python3` = 3.14.10、`pip` 26.1.2、`uv` 0.11.19、`ruff` 0.15.15、black 26.3.0、mypy 1.19.1、flake8 7.3.0、pylint 4.0.5、pytest 9.0.3、ipython 9.14.1、poetry 2.3.3、twine 6.1.0、mkdocs 1.6.1、sphinx-build 9.1.0、dask 2026.3.0；`node` 24.22.3、`tsc` 7.0.2、eslint 10.16.0、prettier 3.10.1、vite 7.3.8、c8 12.0.0、ncu 23.1.1、http-server 14.1.1、esbuild 0.27.1、pnpm 11.29.0、yarn 1.22.22；`cargo-audit` 0.22.1、`cargo-deny` 0.18.6、`cargo-nextest` 0.9.110、rust-analyzer 2026.06.08、just 1.48.1、hyperfine 1.20.0、mdbook 0.5.3、taplo 0.10.0、watchexec 2.3.2；golangci-lint 2.5.0、staticcheck 2026.1、gotestsum、gojq 0.12.19；ruby 3.4.13 + Bundler 2.6.9 + RSpec 3.13；`php` 8.5.13 + phpunit 11.5.55；`gh` 2.97.0、glab 1.100.0、lazygit 0.48.0、pre-commit 4.6.0、datamash 1.9。`python-imports` = **all-ok**（60+ 个模块一次导入通过），`py3-count` = 551 |
+| `final-check.sh` | **rc=0**：`start` **12 秒**就绪、22 与 8831 published、来宾 `c-ok`/`go-ok`、宿主 `curl` 200、`stop` **5 秒** |
+| `probe-serial.sh`（同盘 stop→start） | **rc=0**：`attempt 1: accepted (+15s)`，`health` 通 |
+| `reboot-check.sh` | **rc=0**：`/sbin/reboot` → **28 秒**回来，`boot_id` `4f7e67fc… → 699b45a0…`，`boots=2`，二次引导横幅存在，之后 `stop` rc=0、无残留 |
+| `stability-check.sh`（CYCLES=2） | **rc=0**：backup（24 GiB 逻辑，`sha256=a46ecda2…`）→ `verify rc=0` → `restore rc=0` → `start-after-restore rc=0` → 来宾 `restored-boot-ok`；2 次启停 `up=22/18s`、`down=8/9s`，全部 `lingering_vm=no`，`start 失败=0 超过30s=0` |
+
+### 本轮实测出来的四个缺陷（都已修，不掩盖）
+
+1. **`@vitejs/plugin-react` 与 vite 7 的 peer 冲突**：第一次灌 npm 缓存时 `ERESOLVE` 失败——plugin-react 6.x 只接受
+   `vite ^8`，而 vite 8 换用 rolldown，npm 上没有 `linux-riscv64-musl` 的原生绑定（来宾里启动即
+   `Cannot find native binding`）。钉到 plugin-react **5.2.0**（peer 允许 vite 7）后解析通过。
+   教训写进 `AGENTS.md`：门禁能证明"这个版本存在"，证明不了一套组合能解析。
+2. **PHP 层被分成两半**：清单给 `php84` 装扩展，但 `phpunit` 依赖虚拟包 `php`，在 3.24 上解析到 **8.5**——
+   实测来宾 `php -v` = 8.5.13 而 mbstring/intl/redis/xdebug 只装在 8.4 上，默认解释器是空壳。整层换成 `php85*`
+   （23 个包），并把验收项改成对 `php -m` **逐项要求**，缺一项就 FAIL。
+3. **喂给来宾的脚本带 CRLF**：`ecology-guest.sh` 第一次运行输出 0 项检查，真实原因是 ash 收到 `set -u\r`
+   直接报 `set: illegal option -`。两个驱动脚本现在都先 `tr -d '\r'` 再交给 `sh -s`。
+4. **测试脚本自己的 rc 被管道吃掉**：`out=$(cmd 2>&1 | tail -1); rc=$?` 取到的是 `tail` 的退出码，
+   于是失败的检查也会"通过"。已改成先取完整输出再裁，rc 来自命令本身。同时把清单里 `go --version`
+   拿不到版本的问题改成 `--version` 失败就退回 `version`（那一列之前是空白，容易被误读成没装）。
+
+### 语言生态实测（`test/ecology-check.sh` + `ecology-guest.sh`）
+
+（在 PHP 修正后的最终镜像上重跑，结果接在下面，不预先写数字。）
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。

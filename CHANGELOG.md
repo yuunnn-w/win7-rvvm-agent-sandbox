@@ -26,7 +26,7 @@
 - **Node 前端栈分两层**（Alpine 不打包这些）：`image/agent-npm-packages.txt` 的 9 个全局 CLI 装到
   `/usr/local`（eslint 10.16.0、prettier 3.10.1、**typescript 7.0.2**、vite 7.3.8、tsx、nodemon、c8、
   npm-check-updates、http-server），`image/agent-npm-offline.txt` 的 53 个前端库（react/react-dom 19.3.1、
-  vue 3.5.46、svelte、solid-js、preact、vite 及插件、tailwind 4、zustand、jotai、pinia、redux-toolkit、
+  vue 3.5.46、svelte、solid-js、preact、vite 及插件、tailwind 3.4.17、zustand、jotai、pinia、redux-toolkit、
   tanstack-query、axios、zod、date-fns、vitest、testing-library、jsdom、happy-dom、mui、antd、
   element-plus、framer-motion、react-hook-form…）连同依赖灌进 **npm 的离线缓存**（实测 511 MB），
   来宾里 `npm install --offline <name>@<version>` 能装出自己的 `node_modules`。实际版本写进

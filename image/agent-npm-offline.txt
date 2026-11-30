@@ -30,9 +30,12 @@ tsx@4.23.15
 @types/react-dom@19.3.0
 
 # 样式
-tailwindcss@4.3.5
-@tailwindcss/cli@4.3.5
-@tailwindcss/vite@4.3.5
+# tailwind 钉在 3.4.x（v3 线的最后一版），不用 4.x：4.x 的核心是 lightningcss（Rust 写的原生绑定），
+# npm 上它只发布 11 个平台的二进制，没有 linux-riscv64，也没有 WASM 回退。实测来宾里 vite build 在
+# `node_modules/lightningcss/node/index.js:20` 直接抛错。@tailwindcss/oxide 虽然带 oxide-wasm32-wasi，
+# 但整个 4.x 管线还是要 lightningcss，所以整条 v4 线在这台机器上不可用。v3 是纯 JS（postcss+autoprefixer），
+# 实测能构建。这不是"版本偏好"，是架构可用性。
+tailwindcss@3.4.17
 postcss@8.5.34
 autoprefixer@10.7.1
 sass@1.108.2

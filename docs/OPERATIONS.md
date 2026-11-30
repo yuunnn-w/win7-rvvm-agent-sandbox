@@ -168,15 +168,17 @@ cargo +nightly-2026-11-28 build --release \
   `apk fix <包>`、`apk add <已装过的包>`。它不提供"装新包"的能力。
 - **Node**：分两层。全局 CLI（`eslint`、`prettier`、`tsc`（TypeScript 7）、`vite` 7、`tsx`、
   `nodemon`、`c8`、`ncu`、`http-server`）装在 `/usr/local`；前端项目库（react、vue、svelte、
-  tailwind、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 53 个，连同依赖）**不预铺
+  tailwind 3、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 52 个，连同依赖）**不预铺
   node_modules**，而是灌进 npm 的离线缓存。项目里这样用：
 
   ```sh
   npm install --offline react@19.3.1 react-dom@19.3.1 vite@7.3.8 @vitejs/plugin-react@5.2.0 \
-      tailwindcss@4.3.5 @tailwindcss/vite@4.3.5 zustand@5.1.0 axios@1.21.1 zod@4.6.7 vitest@5.1.2
+      tailwindcss@3.4.17 postcss@8.5.34 autoprefixer@10.7.1 zustand@5.1.0 axios@1.21.1 zod@4.6.7
   ```
 
-  `--offline` 表示只用缓存，不碰网络。已装版本记在镜像的 `/etc/agent-npm-packages.txt`（全局）
+  `--offline` 表示只用缓存，不碰网络。样式那条链是 v3（postcss+autoprefixer）：Tailwind 4 的核心
+  `lightningcss` 只发布 11 个平台的原生绑定，没有 linux-riscv64，实测在来宾里 `vite build` 直接抛错，
+  所以这里不用 4.x。已装版本记在镜像的 `/etc/agent-npm-packages.txt`（全局）
   与 `/etc/agent-npm-offline.txt`（缓存），清单源文件在 `image/`。不加版本号时 npm 会用缓存里的
   元数据挑"最新"，可能挑到一个只发布 x86 原生绑定的版本（vite 8 就是这样）——所以**写清版本**。
   想加新库就在构建期改清单重新灌缓存；`pnpm`/`yarn` 用的是各自的 store，不在这里。
