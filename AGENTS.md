@@ -93,9 +93,16 @@ cargo build --all-features
 
 只构建测试目标不足以证明最终 bin 可链接。若当前挂载点不可执行，可将 `CARGO_TARGET_DIR` 指向本地可执行目录；这属于测试环境设置，不应写入项目配置。
 
+在 Git Bash 里调 `wsl.exe bash -c '…'` 时，**单引号也挡不住 `$name` 被吞掉**：脚本里的变量会展开成空串，
+`sha256sum $F` 给出空串哈希、`cargo` 找不到、`echo "rc=$?"` 永远打印 0。带 `$` 的门禁一律写成脚本文件，
+用 `wsl.exe bash -s < 脚本` 喂进去（本轮的 `CLIPPY_RC=0` 就是这样骗过我的）。
+
 ## 构建注意
 
 - Rust 固定 `nightly-2026-11-28`；Win7 使用 `x86_64-win7-windows-gnu` 和 `-Z build-std`。
+- 真正的构建在 WSL 的独立克隆里跑。**先 `git fetch <本地仓库> main && git reset --hard FETCH_HEAD`，构建完再确认被测二进制里
+  有这条改动的字符串**（`strings agent-vm.exe | grep '<新加的日志文本>'`）——本轮就有过一次：矩阵跑的是没有该修复的旧二进制，
+  结论被白白浪费了一轮。
 - RVVM 固定在 `src/lib.rs`、`csrc/rvvm_shim.c`、`scripts/build-rvvm.sh`，升级时同步哈希和供应链文档。
 - 上游 RVVM 当前静态库目标的对象依赖不完整，`build-rvvm.sh` 同时生成动态目标的对象清单并检查 `elf_load` 已归档。不要退回会漏掉 `bin_objcopy` 的静态-only 命令。
 - 项目业务无 crates.io 或 C 密码库依赖。新增依赖前先确认标准库／RVVM 能否完成。
