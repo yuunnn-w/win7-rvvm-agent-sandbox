@@ -107,9 +107,19 @@ bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit
     for (int attempt = 0; attempt < 20 && !serial->file; ++attempt) {
         serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
         if (serial->file) break;
-        // A log written by the previous run of this same disk may still be closing. Waiting is
-        // cheap; failing a VM start on it is not.
+        // A log written by the previous run of this same disk may still be closing, or being
+        // scanned by the OS. Waiting is cheap; failing a VM start over a diagnostic sink is not.
         sleep_ms(500);
+    }
+    if (!serial->file) {
+        // Last resort: keep going without truncating. The console of a running VM matters more
+        // than a clean log file, and appending still captures everything from this boot.
+        serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT);
+        if (serial->file) {
+            serial->offset = rvfilesize(serial->file);
+            rvvm_warn("Serial log %s is busy; appending from offset %llu instead of truncating",
+                      path, (unsigned long long)serial->offset);
+        }
     }
     if (!serial->file) {
         free(serial);
