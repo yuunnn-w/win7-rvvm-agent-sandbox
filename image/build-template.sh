@@ -75,6 +75,12 @@ EOF
 if [ -n "$CHROOT_BINDS" ]; then
     printf '%s' "$CHROOT_BINDS" >> "$STAGE/etc/fstab"
 fi
+# Swap belongs here, not in provisioning: this block owns /etc/fstab and rewrites it from scratch,
+# so an entry appended during provisioning is simply thrown away (that is how the first attempt at
+# this failed — the file existed on the work disk, /proc/swaps stayed empty).
+if [ -f "$STAGE/etc/agent-swap-mib" ] && [ "$(cat "$STAGE/etc/agent-swap-mib")" -gt 0 ]; then
+    printf '/swapfile none swap sw,discard 0 0\n' >> "$STAGE/etc/fstab"
+fi
 # RVVM's user-mode NAT runs a DHCP server on its own subnet, so the guest configures
 # the single emulated NIC the normal way. Without this file OpenRC's networking service
 # fails, the guest has no address, and the host can never verify the control channel.

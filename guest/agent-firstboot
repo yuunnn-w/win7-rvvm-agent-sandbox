@@ -29,7 +29,10 @@ start() {
         fi
     fi
     # Enabling is a separate step, and it has to run on *every* boot: the file already exists after
-    # the first one, and this image does not ship a swap-utils boot script that reads fstab. Verified
-    # the hard way — on the second boot of the same disk `free -m` reported no swap at all.
-    swapon -a 2>/dev/null
+    # the first one. Enable the file directly rather than trusting fstab (the entry is there, but a
+    # user editing it away should not silently cost the guest its swap), and skip the call when the
+    # kernel already lists it. Verified the hard way: on a second boot `free -m` showed no swap at all.
+    if [ -f /swapfile ] && ! grep -q '^/swapfile' /proc/swaps; then
+        swapon /swapfile 2>/dev/null || swapon -a 2>/dev/null
+    fi
 }
