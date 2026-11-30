@@ -47,7 +47,7 @@
 - `stop`：**rc=0、7 秒**，串口依次 `The system is going down NOW! → Sent SIGTERM → Sent SIGKILL → Requesting system poweroff → r8169 eth0: Link is Down → reboot: Power down`；按工作集统计**没有残留 VM 进程**。修复前同一件事是 600 秒超时（rc=6）+ 一个占满一核且杀不掉的进程，两处根因见上文。
 
 
-### 来宾内的交叉编译（真实模拟硬件，6 vCPU / 6 GiB）
+### 来宾内的交叉编译（最终交付物：模板 `bdf031f4…` + PE `789eebf3…`，8 vCPU / 6 GiB，整阶段 rc=0）
 
 | 测试 | 结果 |
 |---|---|
@@ -57,10 +57,11 @@
 | CMake + `/opt/mingw/toolchain-x86_64-w64-mingw32.cmake` | `h.exe: PE32+ executable for MS Windows 6.01 (console), x86-64` + 审计 **ok** |
 | C → x86_64 Linux（`x86_64-linux-gnu-gcc`，默认 `-static`） | `ELF 64-bit … statically linked, for GNU/Linux 3.2.0`，来宾内 `qemu-x86_64` 运行 **cross-c-ok**；同一产物拷到 x86_64 主机上直接运行 **✓** |
 | C++ + `/opt/x86_64-linux-toolchain-gnu.cmake` | 静态 ELF，来宾内运行 **cross-cxx-ok** |
-| Rust → `x86_64-unknown-linux-musl` | 4.7 秒构建完成，来宾内运行 **cross-rust-ok** |
+| Rust → `x86_64-unknown-linux-musl` | 9.80 秒构建完成（用预置的 musl sysroot 当链接驱动），来宾内 `qemu-x86_64` 运行 **cross-rust-ok** |
 | Rust → `x86_64-pc-windows-gnu`（预编译 std） | 能构建链接，但审计判 **NOT-Win7**：导入 `WaitOnAddress`、`WakeByAddressSingle`、`WakeByAddressAll`、`GetSystemTimePreciseAsFileTime`、`ProcessPrng` —— 这就是 Win7 必须走 tier-3 `x86_64-win7-windows-gnu` + `-Z build-std` 的实测依据 |
 | Go → `GOOS=linux GOARCH=amd64` / `GOOS=windows` | x86_64 Linux 产物运行 **cross-go-ok**；Windows 产物 `PE32+ … for MS Windows 6.01 (console)`（Go ≥1.21 官方只支持 Win10+，仅作能力演示） |
 | `agent-cross` / `chroot-tool` | 进入 chroot 与调用交叉链都可用；bind 挂载由 `/etc/fstab` 预置，包装命令会在 chroot 内按路径重新进入工作目录 |
+  ⚠️ 已交付的模板里 `agent-cross` 的横幅打印 `(unknown)`：它读的是不存在的 `/etc/debian_release`。功能不受影响（chroot 与包装命令都工作，`x86_64-w64-mingw32-gcc (GCC) 14-win32` 可调用），已在 `de1d527` 改为读 `/etc/os-release`，下一份模板会带上。
 
 ### 本轮实测发现并修复的缺陷
 
@@ -151,7 +152,28 @@ threading.Thread(...)     # 永远到不了
 请求结束进程（不再依赖 C 运行时的退出路径）；Unix 仍是普通的 `process::exit`。这条也解释了之前记为
 "未解决"的那类噪声：见下。
 
-### 未通过：来宾发起的 `reboot` 会结束模拟进程
+### 空间回收与连续 20 次启停（未压缩目录，最终交付物）
+
+在 `D:\agent-vm-trim-test`（先用 `compact /u` 去掉目录级压缩；那里的模板副本 `allocated_bytes` 与内容一致，
+16 GiB 逻辑 / 10.2 GB 分配）跑 `stability-check.sh`，PE `789eebf3…` + 模板 `bdf031f4…`，完整输出 `out-stability.log`：
+
+| 项 | 实测 |
+|---|---|
+| 根挂载 | `/dev/nvme0n1p1 on / type ext4 (rw,relatime,discard)` |
+| 基线 `agent-fstrim` | `5.7 GiB (6,074,019,840 bytes) trimmed` |
+| 宿主文件分配 | 基线 `10,717,440 KiB` → 写入 1 GiB 后 `11,766,080 KiB`（**+1024 MiB**）→ 删除后 `10,717,632 KiB`（**自动回收 1023 MiB**） |
+| 结论 | **`discard` 生效，不需要任何定时任务**；随后手动 `agent-fstrim` 只再找到 54.9 MiB 可回收，正好印证上面那条 |
+| 优雅关机 | `stop rc=0`，**7 秒**（串口 `The system is going down NOW! → Sent SIGTERM → Sent SIGKILL → Requesting system poweroff → Link is Down → reboot: Power down`） |
+| backup → verify → restore → 再开机 | 备份 `backup-1795998390-9664-95c1394de0434abf.img`（逻辑 16 GiB，`sha256=95c1394d…`）；`verify rc=0`、`restore rc=0`、`start-after-restore rc=0`，来宾打印 `restored-boot-ok`，之后再次 `stop rc=0` |
+| 连续 20 次 `start/stop` | **`start 失败=0 超过30s=0`**；就绪耗时 16–18 秒（20 次里 12 次是 17 秒），关机 6–8 秒 |
+| 每次都检查残留 | **`lingering_vm=no` ×20** —— 关机后来宾进程自己结束，没有留下占锁占核的进程（这是 `platform::terminate_self` 那条修复的直接验证） |
+
+两个说明：①脚本里的 `wait_ready()` 复用了外层循环的变量名 `i`，所以上面 20 行都印成 `cycle 01`，计数以行数为准
+（已修，见 `test/README.md` 的脚本说明）；②末尾那句"残留 agent-vm 进程数=5"统计的是**更早**留下的 5 个旧进程
+（映像名正好是 `agent-vm.exe`，本轮用的是 `agent-vm-new.exe`），本轮 20 次启停没有新增残留。
+
+
+### 未通过：来宾发起的 `reboot` 不会二次引导
 
 单独一轮（无并发、干净工作盘 `work-reboot`，PE `789eebf3…` + 模板 `bdf031f4…`）：
 
