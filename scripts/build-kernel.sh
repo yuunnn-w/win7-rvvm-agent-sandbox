@@ -23,11 +23,24 @@ if [ ! -d "$SRC" ]; then
     tar -xJf "$ARCHIVE" --strip-components=1 -C "$SRC"
 fi
 make -C "$SRC" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- O="$OUT" defconfig
+# Everything below is built in (=y) rather than modular on purpose: the image carries no
+# /lib/modules, so a module would be dead weight that only shows up as a confusing failure
+# (`ip tuntap add` → "open: No such file or directory", `modprobe tun` → no /lib/modules).
 "$SRC/scripts/config" --file "$OUT/.config" \
   --set-val BLK_DEV_NVME y --set-val NVME_CORE y --set-val DEVTMPFS_MOUNT y \
   --set-val CGROUP_PIDS y --set-val CGROUP_FREEZER y --set-val CGROUP_DEVICE y \
   --set-val BLK_DEV_LOOP y --set-val FUSE_FS y --set-val OVERLAY_FS y \
   --set-val SECCOMP y --set-val SECCOMP_FILTER y --set-val USER_NS y \
+  --set-val TUN y --set-val BRIDGE y --set-val VETH y --set-val WIREGUARD y \
+  --set-val NF_TABLES y --set-val NF_TABLES_INET y --set-val NF_TABLES_IPV4 y \
+  --set-val NF_TABLES_IPV6 y --set-val NF_TABLES_ARP y \
+  --set-val NFT_COMPAT y --set-val NFT_LOG y --set-val NFT_NAT y --set-val NFT_MASQ y \
+  --set-val NFT_REJECT y --set-val NFT_CT y --set-val NFT_COUNTER y \
+  --set-val NF_CONNTRACK y --set-val NF_CT_PROTO_TCP y --set-val NF_CT_PROTO_UDP y \
+  --set-val NF_NAT y --set-val NF_NAT_MASQUERADE y \
+  --set-val IP_NF_IPTABLES y --set-val IP_NF_NAT y --set-val IP_NF_MANGLE y \
+  --set-val IP_NF_TARGET_MASQUERADE y --set-val IP6_NF_IPTABLES y \
+  --set-val IP_VTI y --set-val NETFILTER_XT_MATCH_COMMENT y \
   --disable RISCV_ISA_V --disable RISCV_ISA_V_DEFAULT_ENABLE
 make -C "$SRC" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- O="$OUT" olddefconfig
 KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=offline SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} \

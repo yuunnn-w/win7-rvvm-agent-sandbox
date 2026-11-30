@@ -55,6 +55,10 @@ iputils
 nmap
 netcat-openbsd
 tcpdump
+nftables
+iptables
+wireguard-tools
+ethtool
 
 # 版本控制
 git

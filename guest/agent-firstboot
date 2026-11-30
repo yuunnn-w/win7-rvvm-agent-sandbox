@@ -1,10 +1,32 @@
 #!/sbin/openrc-run
-description="Generate per-clone agent VM SSH host keys"
-depend() { before sshd; }
+description="Per-clone first boot: SSH host keys and swap file"
+depend() {
+    after agent-growdisk
+    before sshd
+}
+
 start() {
     if [ ! -s /etc/ssh/ssh_host_rsa_key ]; then
-        ssh-keygen -q -t rsa -b 3072 -N '' -f /etc/ssh/ssh_host_rsa_key || return 1
+        ssh-keygen -q -t rsa -b 3072 -f /etc/ssh/ssh_host_rsa_key -N '' || return 1
     fi
     chmod 600 /etc/ssh/ssh_host_rsa_key
     chmod 644 /etc/ssh/ssh_host_rsa_key.pub
+
+    # Swap is created on the *work* disk at first boot, not baked into the template: the template
+    # would otherwise carry 2 GiB of allocated zeros, and a resized disk gets its swap sized once,
+    # after the resize. /etc/agent-swap-mib is written by image/provision-agent-dev.sh; 0 disables.
+    if [ ! -f /swapfile ]; then
+        mib=2048
+        [ -r /etc/agent-swap-mib ] && mib=$(cat /etc/agent-swap-mib)
+        if [ "${mib:-0}" -gt 0 ]; then
+            einfo "creating ${mib} MiB swap file"
+            # fallocate leaves no holes; swapon refuses a hole-y swapfile.
+            fallocate -l "${mib}M" /swapfile ||
+                dd if=/dev/zero of=/swapfile bs=1M count="$mib" status=none
+            chmod 600 /swapfile
+            mkswap /swapfile >/dev/null 2>&1 &&
+                swapon /swapfile 2>/dev/null ||
+                ewarn "swap file creation failed; continuing without swap"
+        fi
+    fi
 }

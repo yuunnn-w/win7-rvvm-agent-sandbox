@@ -58,6 +58,17 @@ grep -q '^agent:' /etc/subuid 2>/dev/null || printf 'agent:100000:65536\n' >> /e
 grep -q '^agent:' /etc/subgid 2>/dev/null || printf 'agent:100000:65536\n' >> /etc/subgid
 mkdir -p /var/cache/ccache /home/agent
 chown -R agent:agent /var/cache/ccache /home/agent
+# Swap: a real host has one, and a 2 GiB guest runs out of memory on a Rust/Go build long before
+# the work disk does. The file is created and enabled on first boot (guest/agent-firstboot), so the
+# template does not carry 2 GiB of zeros and a resized disk gets its swap after the resize.
+# `swapon`/`mkswap` come from util-linux (already installed); the fstab line is for later boots, and
+# the swap-utils boot script is enabled only when the distribution ships one. Nothing here is a daemon.
+# AGENT_SWAP_MIB=0 disables swap entirely.
+if [ "${AGENT_SWAP_MIB:-2048}" -gt 0 ] && ! grep -q '^/swapfile ' /etc/fstab 2>/dev/null; then
+    printf '%s\n' "${AGENT_SWAP_MIB:-2048}" > /etc/agent-swap-mib
+    printf '/swapfile none swap sw,discard 0 0\n' >> /etc/fstab
+    [ -x /etc/init.d/swap-utils ] && rc-update add swap-utils boot
+fi
 rm -f /etc/ssh/ssh_host_*
 rm -rf /tmp/* /var/log/* /root/.ash_history
 sync
