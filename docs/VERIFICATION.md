@@ -397,6 +397,37 @@ Windows 何时把那个文件交出来**。现在这个不确定性不再影响 
 
 
 
+### 最终一轮（PE `9bff7e7c…` = HEAD `ad5202a`，模板 `bdf031f4…`，真实 RVVM 来宾）
+
+证据文件：`D:\agent-vm-r3\out-cli.log`（完整矩阵）、`out-timing.log`、`out-reboot.log`、`out-final-v10.log`；
+本轮更早几段的原始输出保存在工作区 `test/logs-v9-a5642b69/`。
+
+| 项 | 实测 |
+|---|---|
+| **CLI 契约矩阵（完整一条链）** | **`sh run-cli-checks.sh` rc=0，合计 PASS=44 / FAIL=0**。包括 create/容量与 120% 判定、`backup→verify→restore→reset`、单实例锁与 Busy、`--instance-file`（两种参数顺序）、**同盘 `stop`→立刻 `start`（`restart same disk after stop` rc=0）**、8 条并发连接、64 MiB 长连接完整、UDP 绑定出现在 `ports`、`--ephemeral` 退出后不留副本与实例记录、状态清理三项拒绝 |
+| `reboot-check.sh` | **rc=0**。来宾 `/sbin/reboot` → **21 秒**后 SSH 重新可用，`boot_id` `deecda85… → b7e82090…`；串口 `Restarting system` 在 t=16.15 秒，随后出现**第二个** `Linux version`；VM 进程不变（同一 pid 2740，工作集 364 MB），实例记录与两把锁都在；`health` 返回**新的** `boot_id`；二次引导里继续干活（`rebooted-ok kernel=6.18.65 uptime=13.39`、`reboot-cc-ok`，含一次 C 编译）；之后 `stop` **rc=0**，残留 VM 进程 0 |
+| `probe-serial.sh`（停这张盘→立刻再起） | **rc=0**。`stop` 6 秒；第二次 `start` **`attempt 1: accepted (+15s)`**，`health` 通、`Linux version` 在日志里计数 = **1**（截断生效，日志只描述这一轮） |
+| `final-check.sh` | **rc=0**（就是这一列的 PE `9bff7e7c…`）。`create` → `start` **11 秒**就绪、`tcp 0.0.0.0:22 … published` 与 8831 发布、root SSH 里 `c-ok`/`go-ok`、宿主 `curl` 来宾服务 **200**、`stop` **rc=0、6 秒**。（上一版构建 `a5642b69…` 同一项也是 rc=0：12 秒 / 6 秒） |
+| 门禁 | `cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **37 项全过**；`sh scripts/check-core.sh` 在 WSL 全过（fmt、core Clippy、37 项 Rust 测试、2 项来宾集成测试）；CI 的 `core` 与 `win7-pe` 在 `5bbb8ea` 上均 success |
+
+### 验收脚本自己的两处缺陷（不是产品问题，都已修）
+
+1. **9d 用 `check` 捕获后台 `start` 的输出**：`start` 生成的 VM 子进程继承着那个管道句柄，所以命令替换
+   一直不返回——矩阵在 9d 挂了 **23 分钟**（那台来宾其实是好的：`health`、`ports` 全部正常）。矩阵里本来就有
+   为这种情况准备的 `check_bg`（写文件而不是捕获），9d 当初漏用了。
+2. **9c 没有等来宾里的 sshd 可达**：紧接在"停盘→再起盘"后面，`$SSH` 起辅助 HTTP 服务时 sshd 还没就绪，
+   加上那句被我改成 `|| true`（为了让一条失败不吞掉后面的检查），结果 8 条并发连接变成 **0/8 的假失败**。
+   现在两段都有 `wait_ssh`（先确认 `ports` 里 `0.0.0.0:22 … published` 且 SSH 真的应答，最多 60 秒），
+   并且**任何被跳过的检查都会显式记一条 FAIL**——静默跳过会被读成"这一段过了"。
+3. 同一处还暴露了 `pkill -f "SOCK_DGRAM"` 会匹配到执行它的命令行自己，把 SSH 会话杀掉（ssh 退 255，
+   `set -e` 中断整段矩阵）。用 `'SOCK_[D]GRAM'` 规避。
+
+修好之后在同一个 PE（`9bff7e7c…`）上重跑完整矩阵：**`sh run-cli-checks.sh` rc=0，合计 PASS=44 / FAIL=0**
+（`out-cli.log`，17:06–17:28）。上面那张表就是以这一条为准；之前 33 PASS / 1 FAIL 的那次保留在
+`test/logs-v9-a5642b69/out-cli.log` 里，作为"脚本缺陷会造成什么样的假失败"的证据。
+
+### 环境限制（不是产品缺陷）
+
 - 这台 WSL2 使用 **mirrored 网络模式**。在这上面 `agent-vm-linux` 发布来宾的 22 时始终被拒：`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`——进程 uid 0、`CapEff=000001ffffffffff`、AppArmor 关闭，同时旧模板也一样失败，因此这不是本轮引入的回归，也没有继续在 WSL 上追。**同一份模板与同一个 PE 在 Windows 上发布、SSH、关机全部正常**，所以网络面的结论都以 Windows 为准。普通 Linux 宿主上要注意的仍然是同一条：绑定 <1024 的端口需要 root 或 `CAP_NET_BIND_SERVICE`。
 - 完整构建链在 WSL 里跑（内核/RVVM/provisioning/chroot/sysroot/Rust 预置/模板），网络验证与关机在 Windows 上跑。
 
