@@ -29,20 +29,45 @@ if [ "${AGENT_APK_OFFLINE_CACHE:-0}" = 1 ]; then
 else
     : > /etc/apk/repositories
 fi
-# Node 的 CLI 生态不在 Alpine 包里（见 image/agent-npm-packages.txt 的理由），所以用镜像自带的 npm
-# 装到全局前缀 /usr/local。版本在清单里写死，装完把实际版本记录到 /etc/agent-npm-packages.txt，
-# 与 /etc/agent-packages.txt 一样可追溯。--ignore-scripts 让安装只做纯 JS 落盘，不在模拟里跑
-# node-gyp；每个 CLI 都由验收链在来宾里实际运行过。npm 的下载缓存随后删掉：它是构建噪声，
-# 项目依赖（express/react/…）在断网机器上仍然装不了，留着 76 MB 也换不来离线安装能力。
+# Node 的两层内容都不在 Alpine 包里（理由见两份清单自己的注释），所以用镜像自带的 npm 装：
+# 1) CLI 工具装到全局前缀 /usr/local，bin 落在 /usr/local/bin；
+# 2) 前端项目库不落进文件系统，只连同依赖灌进 npm 的离线缓存，让来宾里
+#    `npm install --offline <name>@<version>` 能装出自己的 node_modules（500 MB 的缓存换的是
+#    "断网也能开前端项目"，而全局 node_modules 是不会被 import 解析到的）。
+# 版本在清单里写死，装完把实际版本记到 /etc/agent-npm-packages.txt 与 /etc/agent-npm-offline.txt，
+# 与 /etc/agent-packages.txt 一样可追溯。缓存从默认 registry 灌，跟运行期的默认配置一致；
+# 要用镜像（AGENT_NPM_REGISTRY）就两边一起换，否则 --offline 会 ENOTCACHED。
+# 灌缓存与装 CLI 都带 --ignore-scripts：模拟里跑 postinstall（node-gyp、esbuild 自检）不是必需的，
+# 缓存内容不受它影响；来宾里真正安装时才跑各自的脚本，这由验收链实测。
+list_specs() { sed 's/#.*//' "$1" | tr -d ' \t' | grep . | tr '\n' ' '; }
 if [ "${AGENT_NPM_SKIP:-0}" != 1 ] && [ -f /tmp/agent-npm-packages.txt ]; then
-    REGISTRY=${AGENT_NPM_REGISTRY:-https://registry.npmmirror.com}
+    REGISTRY=${AGENT_NPM_REGISTRY:-https://registry.npmjs.org}
+    # 清单是唯一真相：上一轮装过的全局包先全部撤掉（只撤 /usr/local/lib/node_modules 里的东西和
+    # 指向它的软链接，那里只由 npm 的全局前缀使用，/usr/local/bin 里我们自己的脚本不受影响）。
+    if [ -d /usr/local/lib/node_modules ]; then
+        for link in /usr/local/bin/*; do
+            [ -L "$link" ] || continue
+            readlink "$link" | grep -q '^\.\./lib/node_modules/' && rm -f "$link"
+        done
+        rm -rf /usr/local/lib/node_modules
+    fi
+    rm -rf /root/.npm
+    if [ -f /tmp/agent-npm-offline.txt ]; then
+        # 一次性项目：装完由下面的 rm -rf /tmp/* 清掉，留下的是内容寻址缓存。
+        mkdir -p /tmp/agent-npm-warm
+        printf '{"name":"agent-npm-warm","private":true}\n' > /tmp/agent-npm-warm/package.json
+        # shellcheck disable=SC2046
+        ( cd /tmp/agent-npm-warm && npm install --registry="$REGISTRY" --no-audit --no-fund \
+            --ignore-scripts $(list_specs /tmp/agent-npm-offline.txt) )
+        cp /tmp/agent-npm-offline.txt /etc/agent-npm-offline.txt
+    fi
     # shellcheck disable=SC2046
     npm install -g --registry="$REGISTRY" --no-audit --no-fund --ignore-scripts \
-        $(sed 's/#.*//' /tmp/agent-npm-packages.txt | tr -d ' \t' | grep .)
+        $(list_specs /tmp/agent-npm-packages.txt)
     npm ls -g --depth=0 --json \
       | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const[k,v]of Object.entries(JSON.parse(d).dependencies||{}))console.log(k+"@"+v.version)})' \
       > /etc/agent-npm-packages.txt
-    rm -rf /root/.npm
+    printf 'npm offline cache: %s\n' "$(du -sh /root/.npm 2>/dev/null | cut -f1)"
 fi
 install -m 755 /tmp/agent-firstboot /etc/init.d/agent-firstboot
 install -m 755 /tmp/agent-control /usr/local/bin/agent-control

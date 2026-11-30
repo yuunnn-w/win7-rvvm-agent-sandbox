@@ -224,7 +224,8 @@ pipx
 ruff
 nodejs
 npm
-typescript
+# typescript 不在这里：apk 的是 5.9.2，而 npm 上最新是 7.0.2（原生移植版）。装到全局 npm 前缀，
+# 见 image/agent-npm-packages.txt；两处都装会让 /usr/bin/tsc 与 /usr/local/bin/tsc 打架。
 pnpm
 yarn
 ruby

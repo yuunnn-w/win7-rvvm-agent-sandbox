@@ -1,0 +1,77 @@
+# Node 的前端项目库。这一层不装进文件系统，而是在构建期把包连同全部依赖写进 npm 的离线缓存
+# （/root/.npm/_cacache），来宾里用 `npm install --offline <name>@<version>` 就能装出自己的
+# node_modules。原因：前端库只有装进具体项目才有意义，全局 node_modules 不会被 import 解析；
+# 而缓存是内容寻址的，占 500 MB 换到的是"能在离线下 `npm i` 一套完整前端栈"。
+# 版本写死（断网机器上不能靠 latest，构建也要可复现）；改这里之后跑 image/check-packages.py，
+# 它向构建期同一个 registry 逐个确认 name@version 存在。
+#
+# 已知不做的：next / nuxt / electron / @playwright/test 的浏览器。前两个要 riscv64 的原生二进制
+# （swc、electron 发行包），Alpine 和 npm 都不提供；playwright 的浏览器从它自己的 CDN 下载，
+# 不在 npm 缓存里。vite 钉在 7.x：8.x 换用 rolldown，实测在 linux-riscv64-musl 上没有原生绑定，
+# 启动就报 "Cannot find native binding"（vite 7 + rollup 4 实测可用，见 docs/VERIFICATION.md）。
+# frameworks
+react@19.3.1
+react-dom@19.3.1
+vue@3.5.46
+svelte@5.59.2
+solid-js@2.0.4
+preact@11.2.0
+
+# 构建与类型
+vite@7.3.8
+@vitejs/plugin-react@6.3.0
+rollup@4.69.1
+typescript@7.0.2
+tsx@4.23.15
+@types/react@19.3.3
+@types/react-dom@19.3.0
+
+# 样式
+tailwindcss@4.3.5
+@tailwindcss/cli@4.3.5
+@tailwindcss/vite@4.3.5
+postcss@8.5.34
+autoprefixer@10.7.1
+sass@1.108.2
+less@4.9.1
+stylus@0.64.0
+cssnano@9.9.0
+postcss-preset-env@11.6.3
+tailwind-merge@3.7.1
+clsx@2.1.1
+
+# 路由与状态
+react-router-dom@7.18.7
+@reduxjs/toolkit@2.16.0
+@tanstack/react-query@5.108.4
+zustand@5.1.0
+jotai@3.0.2
+pinia@4.1.0
+redux@5.0.1
+
+# 数据与工具
+axios@1.21.1
+ky@2.2.0
+swr@2.5.1
+date-fns@4.4.0
+dayjs@1.11.23
+lodash@4.18.1
+lodash-es@4.18.1
+immer@11.2.14
+zod@4.6.7
+nanoid@6.0.2
+uuid@14.0.3
+
+# 测试
+vitest@5.1.2
+@testing-library/react@16.3.3
+@testing-library/jest-dom@8.0.0
+jsdom@31.0.1
+happy-dom@21.0.4
+
+# UI 组件库
+@mui/material@9.6.0
+antd@6.7.2
+element-plus@2.14.9
+framer-motion@14.14.0
+react-hook-form@7.92.0
