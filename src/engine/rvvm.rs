@@ -37,6 +37,7 @@ unsafe extern "C" {
         size: usize,
     ) -> bool;
     fn rvvm_start_machine(machine: *mut c_void) -> bool;
+    fn rvvm_load_firmware(machine: *mut c_void, path: *const c_char) -> bool;
     fn rvvm_run_eventloop();
     fn rvvm_reset_machine(machine: *mut c_void, reset: bool);
     fn rvvm_machine_powered(machine: *mut c_void) -> bool;
@@ -72,6 +73,8 @@ impl Drop for EngineGuard {
 
 struct Machine {
     pointer: NonNull<c_void>,
+    /// Where the embedded firmware image was materialized so librvvm can re-read it.
+    firmware_file: Option<PathBuf>,
     _not_send_or_sync: PhantomData<Rc<()>>,
 }
 
@@ -98,6 +101,7 @@ impl Machine {
         .ok_or_else(|| Error::new(ErrorCode::Backend, "rvvm_create_machine failed"))?;
         let mut machine = Self {
             pointer,
+            firmware_file: None,
             _not_send_or_sync: PhantomData,
         };
         machine.initialize(config, disk, control_port)?;
@@ -170,16 +174,38 @@ impl Machine {
                 "firmware exceeds guest RAM",
             ));
         }
-        // SAFETY: firmware is a valid immutable slice and destination is the guest RAM base.
-        if !unsafe {
-            rvvm_write_ram(
-                self.pointer(),
-                0x80000000,
-                FIRMWARE.as_ptr().cast(),
-                FIRMWARE.len(),
-            )
-        } {
-            return Err(backend("firmware does not fit guest RAM"));
+        // The firmware has to be loadable from a file, not only copied into RAM once:
+        // librvvm's reset path re-reads `machine->fw_file` to put the cold-boot image back at
+        // the reset vector. Copying bytes into RAM ourselves leaves a machine that "resets" into
+        // whatever the first boot left behind, which is why a guest `reboot` used to hang with
+        // no further console output. `rvvm_load_firmware` keeps the handle open for the life of
+        // the machine; `rvvm_start_machine` performs the first load.
+        self.firmware_file = firmware_image()?;
+        if let Some(path) = &self.firmware_file {
+            let path = path_cstring(path)?;
+            // SAFETY: the machine is live and the path is a valid C string for the call.
+            if !unsafe { rvvm_load_firmware(self.pointer(), path.as_ptr()) } {
+                return Err(backend(&format!(
+                    "loading firmware image {} failed",
+                    self.firmware_file.as_ref().expect("present").display()
+                )));
+            }
+        } else {
+            eprintln!(
+                "agent-vm: no writable place for the firmware image; falling back to a one-time \
+                 RAM copy, so a guest-initiated reboot will not come back up"
+            );
+            // SAFETY: firmware is a valid immutable slice and destination is the guest RAM base.
+            if !unsafe {
+                rvvm_write_ram(
+                    self.pointer(),
+                    0x80000000,
+                    FIRMWARE.as_ptr().cast(),
+                    FIRMWARE.len(),
+                )
+            } {
+                return Err(backend("firmware does not fit guest RAM"));
+            }
         }
         // SAFETY: options are valid for this live machine and are set before start.
         if !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT, 1) }
@@ -204,6 +230,10 @@ impl Drop for Machine {
     fn drop(&mut self) {
         // SAFETY: pointer is owned and freed exactly once after event loop and monitor stop.
         unsafe { rvvm_free_machine(self.pointer()) }
+        // The image belongs to this machine only; librvvm closed the handle with it.
+        if let Some(path) = &self.firmware_file {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -414,6 +444,39 @@ fn unique_ephemeral(path: &Path) -> PathBuf {
 }
 
 #[cfg(unix)]
+/// Materialize the embedded firmware image at a path, because a reset re-loads it from there.
+///
+/// Candidates: beside the executable (that is where the tool already writes its config), then the
+/// system temporary directory. Returns `None` when neither is writable, in which case the caller
+/// falls back to a one-time RAM copy.
+fn firmware_image() -> Result<Option<PathBuf>> {
+    let name = format!("agent-vm-{}.fw.bin", crate::VERSION);
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(directory) = exe.parent() {
+            candidates.push(directory.join(&name));
+        }
+    }
+    candidates.push(std::env::temp_dir().join(&name));
+    for path in candidates {
+        if let Ok(metadata) = std::fs::metadata(&path) {
+            // A same-length leftover is only reusable if it is this exact image.
+            if metadata.len() == FIRMWARE.len() as u64 {
+                if std::fs::read(&path).is_ok_and(|bytes| bytes == FIRMWARE) {
+                    return Ok(Some(path));
+                }
+            }
+        }
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if std::fs::write(&path, FIRMWARE).is_ok() {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
 fn path_cstring(path: &Path) -> Result<CString> {
     use std::os::unix::ffi::OsStrExt;
     CString::new(path.as_os_str().as_bytes())
