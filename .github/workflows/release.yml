@@ -3,10 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       prerelease:
-        description: 'Publish as a pre-release (default). Pass false to promote this tag to a formal release.'
-        type: boolean
+        description: 'Keep this a pre-release? Choose false only when promoting the tag to a formal release.'
+        type: choice
         required: false
-        default: true
+        default: 'true'
+        options:
+          - 'true'
+          - 'false'
 
 permissions:
   contents: write
@@ -89,7 +92,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # Empty string means a formal release; the workflow input decides which.
-          PRERELEASE_FLAG: ${{ inputs.prerelease && '--prerelease' || '' }}
+          # Compared as a string so a typed input cannot be mistaken for the truthy case.
+          PRERELEASE_FLAG: ${{ inputs.prerelease != 'false' && '--prerelease' || '' }}
         run: |
           gh release create "${{ steps.check.outputs.tag }}" \
             --target "$GITHUB_SHA" --title "${{ steps.check.outputs.tag }} — Engineering validation" \
