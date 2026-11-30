@@ -192,6 +192,26 @@ threading.Thread(...)     # 永远到不了
 根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
 在新模板上端到端成立。
 
+### 已定位并修复：`--instance-file` 在 `run`/`start` 上被忽略
+
+矩阵里 9b 段的四条失败（`health/ports/stop via --instance-file` 全是 rc=4 "找不到文件"，紧接着的
+`start` 又撞 Busy）指向同一个原因：`--disk` 是在解析循环**之后**应用的，而 `RunConfig::set_disk()`
+会顺手把 `instance_file`/`ports_file` 改成按盘推导的默认值——所以
+`start --disk X --instance-file Y` 把记录写在 `X.instance.json`，而我们随后按用户给的 `Y` 去找。
+
+定点复现（PE `a1df7643…`，两张盘、都用显式实例路径）：
+
+| 步骤 | 结果 |
+|---|---|
+| `start --disk work-2nd/a.img --instance-file work-2nd/a.json` → `health --instance-file work-2nd/a.json` | **rc=0**（修复前记录会被写到 `a.img.instance.json`） |
+| 第二张盘的 `start`（同一时刻） | 按设计被拒：`exit code 5 … another agent-vm instance is already running` |
+| `stop --instance-file a.json` | `stopped=true`，**rc=0**；之后按工作集统计 VM 尺寸进程 = 0（锁已归还） |
+| `start --disk b.img --instance-file b.json` → `health` | **rc=0**，记录就在指定的 `b.json`，`b.json.ports.json` 同理 |
+| `stop --instance-file b.json` | rc=0 |
+
+修复：显式给出的实例路径被保留（`instance_explicit`），两种参数顺序都有单元测试覆盖
+（`cli::tests::explicit_instance_file_survives_the_disk_derivation`）。
+
 ### 已定位并修复：不带 `--console-log` 时宿主把模拟器错误当成后端故障
 
 CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里是
