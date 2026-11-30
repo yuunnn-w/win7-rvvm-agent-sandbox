@@ -15,6 +15,7 @@
 #include "devices/rtl8169.h"
 #include "devices/tap_api.h"
 #include "util/blk_io.h"
+#include "util/rvtimer.h"
 #include "util/spinlock.h"
 #include "util/utils.h"
 
@@ -99,7 +100,14 @@ bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit
 {
     if (!vm || !path) return false;
     agent_file_chardev_t *serial = safe_new_obj(agent_file_chardev_t);
-    serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
+    // The log of the *previous* run of this same disk is closed when its process is reclaimed,
+    // and Windows can lag a few hundred milliseconds behind that. Retrying here is what keeps a
+    // `start` immediately after `stop` from failing with an opaque backend error; the CLI matrix
+    // saw exactly that. Bounded, and the error is still reported if it never clears.
+    for (int attempt = 0; attempt < 20 && !serial->file; ++attempt) {
+        serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
+        if (!serial->file) sleep_ms(500);
+    }
     if (!serial->file) {
         free(serial);
         return false;
