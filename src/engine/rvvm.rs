@@ -138,7 +138,7 @@ impl Machine {
                 if !unsafe {
                     agent_serial_file_init(self.pointer(), path.as_ptr(), config.console_log_limit)
                 } {
-                    return Err(backend(format!(
+                    return Err(backend(&format!(
                         "file serial initialization failed for console log {}",
                         config.console_log.display()
                     )));
