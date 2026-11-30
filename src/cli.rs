@@ -9,7 +9,7 @@ use crate::json::Json;
 use crate::platform;
 use crate::settings::{self, Settings};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const HELP: &str = r#"agent-vm — a simple transparent riscv64 Linux VM
 
@@ -395,8 +395,42 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    // The instance record is removed before the process finishes closing its file handles, so a
+    // caller that starts the same disk immediately can still hit "Busy" or a serial log held by
+    // the dying VM. Waiting for the work-disk lock to come back makes `stop` mean "the disk is
+    // free", which is what every caller assumes next.
+    let disk = instance::disk_path(&path).ok_or_else(|| {
+        Error::new(
+            ErrorCode::Io,
+            format!("cannot derive the work disk from {}", path.display()),
+        )
+    })?;
+    let released = wait_for_disk_release(&disk, std::time::Duration::from_secs(30));
     println!("stopped=true\npid={}", target.pid);
+    if !released {
+        eprintln!(
+            "agent-vm: the work disk is still held by the stopped process; wait for it to be \
+             reclaimed before starting this disk again"
+        );
+    }
     Ok(0)
+}
+
+/// Whether the exclusive work-disk lock can be taken again within `budget`.
+///
+/// Taking and dropping that lock asks the OS exactly what a new `start` would ask it, so this
+/// is the same lock observed from the caller's side rather than a second locking scheme.
+fn wait_for_disk_release(disk: &Path, budget: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + budget;
+    loop {
+        if platform::DiskLock::acquire(disk).is_ok() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
 }
 
 fn ports_command(cursor: &mut Cursor) -> Result<i32> {
@@ -636,6 +670,37 @@ fn unknown(flag: String) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_release_is_observed_from_the_callers_side() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-stoplock-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let disk = directory.join("vm.img");
+        std::fs::write(&disk, b"disk").unwrap();
+        let budget = std::time::Duration::from_millis(400);
+        assert!(
+            wait_for_disk_release(&disk, budget),
+            "an unlocked disk is free"
+        );
+
+        let held = platform::DiskLock::acquire(&disk).expect("lock the test disk");
+        let started = std::time::Instant::now();
+        assert!(
+            !wait_for_disk_release(&disk, budget),
+            "a held lock must not report free"
+        );
+        assert!(
+            started.elapsed() >= budget,
+            "the wait has to last the whole budget"
+        );
+        drop(held);
+        assert!(
+            wait_for_disk_release(&disk, budget),
+            "after release the disk is free again"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
 
     fn config_text(image: &str, disk: &str) -> String {
         format!(

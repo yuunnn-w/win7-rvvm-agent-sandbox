@@ -112,6 +112,18 @@ pub fn read_record(path: &Path) -> Result<Instance> {
     Ok(Instance { pid, control_port })
 }
 
+/// The work disk a record file belongs to (`<disk>.instance.json` -> `<disk>`).
+///
+/// Records are always written by this tool from `sibling_with_suffix`, so stripping that suffix
+/// is the inverse of how they were made.
+pub fn disk_path(record: &Path) -> Option<PathBuf> {
+    let name = record.file_name()?.to_string_lossy().into_owned();
+    let base = name.strip_suffix(".instance.json")?;
+    let mut path = record.parent()?.to_path_buf();
+    path.push(base);
+    Some(path)
+}
+
 pub fn ports_path(path: &Path) -> PathBuf {
     sibling_with_suffix(path, ".ports.json")
 }
