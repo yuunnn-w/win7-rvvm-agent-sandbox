@@ -192,6 +192,29 @@ threading.Thread(...)     # 永远到不了
 根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
 在新模板上端到端成立。
 
+### 已定位并修复：不带 `--console-log` 时宿主把模拟器错误当成后端故障
+
+CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里是
+`agent-vm[Backend]: file serial initialization failed`——没有路径也没有原因。两处问题：
+
+1. 默认日志是 `logs/serial.log`，空目录里没有 `logs/`，shim 打不开文件。**已修**：
+   `RunConfig::prepare_console_log` 在使用文件控制台时创建父目录（单元测试覆盖：创建嵌套目录、
+   不创建日志文件本身、stdio 模式不创建）。
+2. `agent_serial_file_init` 有两个失败点（打开文件、注册 ns16550a），错误信息都一样。**已修**：
+   报错带上具体路径。修完再复现，才看清真正的原因是哪一类：见下。
+
+对照实验（同一目录，三种写法）：删掉 `logs/` 之后，**用默认路径 `start` 成功**——来宾正常引导到
+`agent-control: ready`，日志写在 `logs/serial.log`。所以缺目录那条已经解决。矩阵里剩下的失败是
+**共享默认路径的固有冲突**：另一个还活着的 VM（被我先前强杀脚本留下的孤儿）占着同一份
+`logs/serial.log`，新的 `start` 以 TRUNC 打开它时被 Windows 拒绝（sharing violation）。
+这解释了为什么所有其它阶段（显式传 `--console-log <自己目录>/serial.log`）都正常。
+结论与限制写进 CHANGELOG：**默认日志按目录而不是按盘命名**是已知限制，多盘场景请显式传
+`--console-log`；更合适的默认值（`<disk>.serial.log`）留给后续版本决定。
+
+另外这里还澄清了一个使用约定（不是缺陷）：用 `--disk` 显式驱动 CLI 时，`health`/`ports`/`stop`
+要么带 `--instance-file`（或 `--instance`），要么走 `agent-vm.ini`——不带参数时它们按设计从 ini 里找
+当前 disk。矩阵脚本一开始漏了这点，已按文档写法补上。
+
 ### 未通过：来宾发起的 `reboot` 不会二次引导
 
 单独一轮（无并发、干净工作盘 `work-reboot`，PE `789eebf3…` + 模板 `bdf031f4…`）：
