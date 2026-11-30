@@ -159,6 +159,16 @@ cargo +nightly-2026-11-28 build --release \
   `apt` 缓存；这两条都会增加体积，默认不做。需要 glibc 生态的其他包时，正确做法是在
   构建机上重新生成 chroot，而不是在断网来宾里安装。
 
+### 内核与网络能力（0.3.1）
+
+来宾内核的相关开关一律 **built-in**，因为镜像里没有 `/lib/modules`——写成模块等于不存在
+（`modprobe` 会报 `can't change directory to '/lib/modules'`）。所以这些在来宾里直接可用：
+TUN/TAP（`ip tuntap add`）、bridge 与 veth（`ip link add type bridge` / `... type veth peer name ...`）、
+WireGuard（`ip link add type wireguard`）、nftables（含 `masquerade`）与 `iptables`——它是 nf_tables 后端，
+NAT/MASQUERADE 需要的 xt 目标同样已内置。配套预置 `nftables`、`iptables`、`wireguard-tools`、`ethtool`。
+容器路径本来就是 rootless podman + `passt`（不依赖 TUN），需要网桥时上面的东西也够。
+这一条由 `test/caps-check.sh` 在真实来宾里实测，不靠文档承诺。
+
 ## 5. 任意网络服务
 
 例如在 SSH shell 中启动：
@@ -176,6 +186,13 @@ python3 -m http.server 8831 --bind 127.0.0.1
 `--console file` 把启动和代理诊断写入**工作盘旁边**的 `<disk>.serial.log`（默认按盘命名，同一目录里的多张盘不会互相抢一个日志文件；显式 `--console-log` 优先）。`--console stdio` 用于前台安装和救援。`--console stdio` 只把串口**输出**接到当前终端（固件、内核、OpenRC 与来宾内核日志），用于前台安装和看启动现场；它不接收输入，因此不能用管道向来宾 shell 喂命令。需要来宾 shell 时用无参数启动或 `agent-vm.exe`（附加原生 SSH 控制台）。固件阶段的 U-Boot 提示符会消耗输入，所以别在启动早期向 stdio 写东西。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
 
 ## 7. 磁盘
+
+### 来宾里的交换空间（0.3.1）
+
+工作盘**首次启动**时创建并启用 2 GiB 的 `/swapfile`，之后每一次启动都重新启用（包括第二次启动同一张盘、
+以及来宾 `reboot` 之后）。它计入文件系统已用空间，所以 `inspect` 的 `guest_fs_used_bytes` 会比没有 swap 时高约
+2 GiB——启动前的 120% 容量校验用的正是这个数，调 `disk_size_gib` 时把它算进去。大小在构建模板时由
+`AGENT_SWAP_MIB` 决定（`0` 表示完全不创建）。这不是常驻服务：只有开机时一次 `swapon`。
 
 ```bat
 agent-vm.exe inspect --disk agent-work.img --hash

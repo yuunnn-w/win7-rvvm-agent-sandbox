@@ -9,11 +9,14 @@ workflow 的运行记录，谁决定的可以追溯）。0.3.0 就是这样由�
 Windows + 真实 RVVM 来宾上跑过（含来宾 `reboot`），**但真实 Win7 SP1 的交互仍未验证**——发布说明里保留这句话，
 不要因为它不是 pre-release 就把它当成 Win7 支持承诺。
 
-预发布（0.3.0 就是这样）要求本地跑过真实 Windows 上的端到端矩阵：验证脚本放在宿主机的 `test/` 目录里（**不在仓库内**，因为里面是本机路径与镜像地址；入口是运行目录里的 `chain17.sh`/`chain21.sh` 这类串行链，每阶段前有守卫）
+预发布要求本地跑过真实 Windows 上的端到端矩阵：验证脚本放在宿主机的 `test/` 目录里（**不在仓库内**，因为里面是本机路径与镜像地址；入口是运行目录里的 `chain21.sh`/`chain23.sh` 这类串行链，每阶段前有守卫）
 （CLI 契约矩阵、创建→启动→端口发布→root SSH→预置工具链→来宾服务发布→优雅关机、
 交叉编译与 `win7-check` 审计、`discard`/`backup→restore`、连续启停）。
 **来宾 `reboot` 现在是门槛的一部分**：每条链都跑 `test/reboot-check.sh`（二次引导、`boot_id` 变化、控制通道与
 SSH 自动恢复、VM 进程与锁不变、之后仍能优雅关机），`stability-check.sh` 里的复位一步要 `REBOOT=1` 才执行。
+**0.3.1 起还有 `test/caps-check.sh`**：来宾必须真的能建 TUN/bridge/veth/wireguard 设备、`nftables` 与
+`iptables -t nat` 的 MASQUERADE 能用、swap 在**每一次启动**（包括第二次启动同一张盘）都处于启用状态。
+内核开关或镜像里的工具链改动，没有这一条就不算验证过。
 输出与结论写进 `docs/VERIFICATION.md`，发布物里带这份报告。
 
 测量前提也写在 `test/README.md` 里，不满足就不要把数字当结论：一次只跑一个 VM、宿主的 22 端口真空着、
