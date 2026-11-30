@@ -138,7 +138,10 @@ impl Machine {
                 if !unsafe {
                     agent_serial_file_init(self.pointer(), path.as_ptr(), config.console_log_limit)
                 } {
-                    return Err(backend("file serial initialization failed"));
+                    return Err(backend(format!(
+                        "file serial initialization failed for console log {}",
+                        config.console_log.display()
+                    )));
                 }
             }
         }
@@ -216,6 +219,7 @@ impl Drop for EphemeralDisk {
 
 pub fn run(config: &RunConfig) -> Result<RunReport> {
     config.validate()?;
+    config.prepare_console_log()?;
     let _guard = EngineGuard::acquire()?;
     platform::preflight_host(&config.disk)?;
     let global_lock = config

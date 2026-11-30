@@ -116,6 +116,30 @@ impl RunConfig {
         self.ports_file = sibling_with_suffix(&self.instance_file, ".ports.json");
     }
 
+    /// Create the directory that will receive the serial log.
+    ///
+    /// The default console log is `logs/serial.log` under the working directory, and a fresh
+    /// working directory has no `logs/` in it. Without this the emulator only reports
+    /// "file serial initialization failed", which does not say what is missing.
+    pub fn prepare_console_log(&self) -> Result<()> {
+        if self.console != ConsoleMode::File {
+            return Ok(());
+        }
+        let Some(parent) = self
+            .console_log
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        else {
+            return Ok(());
+        };
+        std::fs::create_dir_all(parent).map_err(|error| {
+            Error::io(
+                format!("create console log directory {}", parent.display()),
+                error,
+            )
+        })
+    }
+
     pub fn validate(&self) -> Result<()> {
         if self.image == self.disk {
             return Err(Error::new(
@@ -164,6 +188,33 @@ mod tests {
         );
         assert!("isolated".parse::<NetworkMode>().is_err());
         assert_eq!("nat".parse::<NetworkMode>().unwrap(), NetworkMode::On);
+    }
+
+    #[test]
+    fn console_log_directory_is_created_on_demand() {
+        let root = std::env::temp_dir().join(format!("agent-vm-console-{}", std::process::id()));
+        let nested = root.join("logs").join("serial.log");
+        let mut config = RunConfig {
+            console_log: nested.clone(),
+            ..RunConfig::default()
+        };
+        config
+            .prepare_console_log()
+            .expect("create console log directory");
+        assert!(root.join("logs").is_dir());
+        assert!(
+            !nested.exists(),
+            "only the directory is created, not the log"
+        );
+
+        config.console = ConsoleMode::Stdio;
+        let other = root.join("stdio-case").join("serial.log");
+        config.console_log = other;
+        config
+            .prepare_console_log()
+            .expect("stdio needs no console log");
+        assert!(!root.join("stdio-case").exists());
+        std::fs::remove_dir_all(&root).expect("remove temp root");
     }
 
     #[test]
