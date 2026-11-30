@@ -1,0 +1,15 @@
+# Node 生态的 CLI 工具，用镜像自带的 npm 装到全局前缀 /usr/local（bin 落在 /usr/local/bin）。
+# 为什么不走 apk：Alpine v3.24 的 main+community 里没有 eslint/prettier/nodemon/vite 这类
+# npm 包（只有 nodejs、npm、typescript、pnpm、yarn、esbuild），所以这里单独一份清单。
+# 版本写死：断网机器上不能靠 registry 的 latest，构建必须可复现；provisioning 会把实际装上的
+# 版本记录到镜像里的 /etc/agent-npm-packages.txt。改这里之后跑 image/check-packages.py，
+# 它会向 registry 逐个确认 name@version 存在。
+# 这些是命令行工具；项目依赖（express/react/…）仍然是每台机器的 `npm install`，断网装不了。
+eslint@10.16.0
+prettier@3.10.1
+vite@7.3.8
+ts-node@10.9.2
+nodemon@3.1.14
+c8@12.0.0
+npm-check-updates@23.1.1
+http-server@14.1.1

@@ -243,6 +243,187 @@ perl
 perl-dev
 pike
 
+# Python 生态：科学计算与数据
+py3-scipy
+py3-matplotlib
+py3-seaborn
+py3-scikit-learn
+py3-statsmodels
+py3-sympy
+py3-networkx
+py3-pillow
+py3-opencv
+py3-pyarrow
+py3-h5py
+py3-dask
+py3-nltk
+py3-shapely
+
+# Python 生态：Web、数据库与网络
+py3-django
+py3-fastapi
+uvicorn
+py3-gunicorn
+py3-sqlalchemy
+py3-alembic
+py3-psycopg
+py3-pymysql
+py3-redis
+celery
+py3-httpx
+py3-aiohttp
+py3-websockets
+py3-pydantic
+py3-pydantic-settings
+py3-cryptography
+py3-yaml
+py3-jinja2
+py3-lxml
+py3-beautifulsoup4
+py3-openpyxl
+py3-paramiko
+py3-boto3
+py3-google-auth
+py3-tqdm
+py3-rich
+py3-click
+py3-typer
+py3-dotenv
+py3-dateutil
+py3-passlib
+py3-bcrypt
+py3-jwt
+py3-markdown
+py3-docutils
+py3-feedparser
+py3-faker
+py3-tabulate
+py3-humanize
+py3-jsonschema
+
+# Python 生态：notebook 的程序化层与打包发布
+# 只装 nbformat/nbclient/jupyter_client（脚本里执行 .ipynb、读写格式），
+# 不装 jupyter-nbconvert/nbclassic：它们把 Qt5 整套 GUI 库拖进来，这台 VM 没有显示设备。
+jupyter-nbformat
+jupyter-nbclient
+py3-jupyter_client
+py3-jupyter_core
+poetry
+twine
+py3-installer
+py3-flit
+
+# Python 开发工具与文档
+py3-mypy
+py3-isort
+black
+py3-flake8
+py3-pylint
+py3-autopep8
+py3-coverage
+py3-pytest-cov
+py3-pytest-xdist
+py3-pytest-asyncio
+py3-hypothesis
+py3-tox
+py3-build
+py3-jedi
+ipython
+py3-sphinx
+py3-sphinx_rtd_theme
+mkdocs
+
+# Rust 工具与 cargo 子命令（Alpine 打包的二进制；用户代码仍走预置的 rustup stable）
+# 不装 wasm-pack/wasm-bindgen：它们只为 wasm 目标，实测额外带 rustc-dev 142 MB + rust-wasm 112 MB，
+# 而本机没有 wasm 需求。
+cargo-audit
+cargo-deny
+cargo-edit
+cargo-nextest
+cbindgen
+delta
+gitui
+hyperfine
+just
+mdbook
+taplo
+watchexec
+
+# Go 工具（gopls/delve 在上面已列）
+golangci-lint
+staticcheck
+go-task
+gotestsum
+gojq
+
+# Node 构建工具。Alpine 不打包 eslint/prettier/nodemon 这类 CLI，
+# 所以它们由 image/agent-npm-packages.txt 用镜像自带的 npm 装到 /usr/local，不在这里。
+esbuild
+
+# Ruby / PHP / Lua / Perl 生态
+ruby-activesupport
+ruby-bundler
+ruby-minitest
+ruby-rspec
+ruby-httparty
+ruby-nokogiri
+ruby-pg
+ruby-sqlite3
+ruby-concurrent-ruby
+ruby-libs
+php84-mbstring
+php84-intl
+php84-gd
+php84-mysqli
+php84-pdo_mysql
+php84-pdo_pgsql
+php84-pdo_sqlite
+php84-pgsql
+php84-zip
+php84-xml
+php84-curl
+php84-sqlite3
+php84-bcmath
+php84-gmp
+php84-tidy
+php84-xsl
+php84-soap
+php84-pecl-redis
+php84-pecl-xdebug
+php84-pecl-apcu
+php84-pecl-igbinary
+phpunit
+luarocks
+lua5.4-cjson
+lua5.4-lpeg
+lua5.4-posix
+lua5.4-lsqlite3
+lua5.4-busted
+lua5.4-filesystem
+lua5.4-ossl
+perl-dbi
+perl-json
+perl-libwww
+perl-mojolicious
+perl-test-simple
+perl-yaml
+
+# 跨语言开发工具
+github-cli
+pre-commit
+shfmt
+yamllint
+check-jsonschema
+datamash
+perl-image-exiftool
+include-what-you-use
+gcovr
+lcov
+uncrustify
+astyle
+cmake-extras
+sqlite-analyzer
+
 # 数据与统计（离线可用，无常驻进程）
 R
 R-mathlib
@@ -288,4 +469,9 @@ qemu-ppc
 # - 32 位 Windows 交叉链（i686 mingw）：两套 runtime 各约 200 MB，没有 32 位需求。
 #   需要时 MINGW_I686=1 重建 chroot（image/build-mingw-chroot.sh），不需要改这里。
 # - gcc-arm-none-eabi + newlib：实测约 900 MB，同为嵌入式工具链。
+# - jupyter-nbconvert / jupyter-nbclassic：notebook 的界面与 PDF 导出，实测把 Qt5 整套 GUI 库
+#   拉进来（约 20 MB + 显示栈依赖）。程序化执行 notebook 用上面那四个包就够。
+# - wasm-pack / wasm-bindgen：wasm 目标的工具，实测多带 rustc-dev 142 MB + rust-wasm 112 MB。
+# - shellcheck、kotlin、scala、pandoc、tokei：Alpine v3.24 的 riscv64 main+community 里没有这些
+#   包名（不是清单写错）。要 shellcheck 只能自己带静态二进制，或以后换发行版。
 # 任何新增包都必须先过 image/check-packages.py，避免清单里出现解析不到的包名。

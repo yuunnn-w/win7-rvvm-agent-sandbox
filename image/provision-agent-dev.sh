@@ -29,6 +29,21 @@ if [ "${AGENT_APK_OFFLINE_CACHE:-0}" = 1 ]; then
 else
     : > /etc/apk/repositories
 fi
+# Node 的 CLI 生态不在 Alpine 包里（见 image/agent-npm-packages.txt 的理由），所以用镜像自带的 npm
+# 装到全局前缀 /usr/local。版本在清单里写死，装完把实际版本记录到 /etc/agent-npm-packages.txt，
+# 与 /etc/agent-packages.txt 一样可追溯。--ignore-scripts 让安装只做纯 JS 落盘，不在模拟里跑
+# node-gyp；每个 CLI 都由验收链在来宾里实际运行过。npm 的下载缓存随后删掉：它是构建噪声，
+# 项目依赖（express/react/…）在断网机器上仍然装不了，留着 76 MB 也换不来离线安装能力。
+if [ "${AGENT_NPM_SKIP:-0}" != 1 ] && [ -f /tmp/agent-npm-packages.txt ]; then
+    REGISTRY=${AGENT_NPM_REGISTRY:-https://registry.npmmirror.com}
+    # shellcheck disable=SC2046
+    npm install -g --registry="$REGISTRY" --no-audit --no-fund --ignore-scripts \
+        $(sed 's/#.*//' /tmp/agent-npm-packages.txt | tr -d ' \t' | grep .)
+    npm ls -g --depth=0 --json \
+      | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{for(const[k,v]of Object.entries(JSON.parse(d).dependencies||{}))console.log(k+"@"+v.version)})' \
+      > /etc/agent-npm-packages.txt
+    rm -rf /root/.npm
+fi
 install -m 755 /tmp/agent-firstboot /etc/init.d/agent-firstboot
 install -m 755 /tmp/agent-control /usr/local/bin/agent-control
 install -m 755 /tmp/agent-control-openrc /etc/init.d/agent-control
