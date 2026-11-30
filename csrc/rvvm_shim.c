@@ -193,10 +193,15 @@ bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit
     return true;
 }
 
-bool agent_disk_init(rvvm_machine_t *vm, const char *path)
+bool agent_disk_init(rvvm_machine_t *vm, const char *path, bool writeback)
 {
     if (!vm || !path) return false;
-    rvvm_blk_dev_t *blk = rvvm_blk_open(path, "raw", RVVM_BLK_RW | RVVM_BLK_EXCL | RVVM_BLK_SYNC);
+    /* RVVM_BLK_SYNC is write-through: a guest write is not acknowledged until the host has it.
+     * Dropping it lets the host page cache absorb guest writes, which is measurably faster, at
+     * the cost of more lost work if the host process is killed instead of stopped. */
+    uint32_t flags = RVVM_BLK_RW | RVVM_BLK_EXCL;
+    if (!writeback) flags |= RVVM_BLK_SYNC;
+    rvvm_blk_dev_t *blk = rvvm_blk_open(path, "raw", flags);
     if (!blk) return false;
     if (!rvvm_nvme_init(vm, blk, RVVM_PCI_ADDR_ANY)) {
         rvvm_blk_close(blk);

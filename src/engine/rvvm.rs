@@ -45,7 +45,7 @@ unsafe extern "C" {
     fn agent_board_init(machine: *mut c_void) -> bool;
     fn agent_serial_stdio_init(machine: *mut c_void) -> bool;
     fn agent_serial_file_init(machine: *mut c_void, path: *const c_char, limit: u64) -> bool;
-    fn agent_disk_init(machine: *mut c_void, path: *const c_char) -> bool;
+    fn agent_disk_init(machine: *mut c_void, path: *const c_char, writeback: bool) -> bool;
     fn agent_net_init(machine: *mut c_void, control_port: u16) -> bool;
     fn agent_shim_had_io_error() -> bool;
     fn agent_shim_reset_io_error();
@@ -151,7 +151,7 @@ impl Machine {
         }
         let disk_path = path_cstring(disk)?;
         // SAFETY: disk_path is UTF-8 on Windows/native bytes on Unix and remains live for the call.
-        if !unsafe { agent_disk_init(self.pointer(), disk_path.as_ptr()) } {
+        if !unsafe { agent_disk_init(self.pointer(), disk_path.as_ptr(), config.hardware.disk_writeback) } {
             return Err(backend("exclusive NVMe work disk initialization failed"));
         }
         if config.network != NetworkMode::Off {
@@ -208,8 +208,14 @@ impl Machine {
             }
         }
         // SAFETY: options are valid for this live machine and are set before start.
+        // The code cache is per vCPU and is committed host memory; 0 asks for RVVM's own default.
+        let jit_cache = if config.hardware.jit_cache_mib == 0 {
+            16 * 1024 * 1024
+        } else {
+            config.hardware.jit_cache_mib * 1024 * 1024
+        };
         if !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT, 1) }
-            || !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT_CACHE, 16 * 1024 * 1024) }
+            || !unsafe { rvvm_set_opt(self.pointer(), RVVM_OPT_JIT_CACHE, jit_cache) }
         {
             return Err(backend("failed to configure RVJIT"));
         }

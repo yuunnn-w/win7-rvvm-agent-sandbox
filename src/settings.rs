@@ -8,6 +8,13 @@ pub struct Hardware {
     pub cpus: u32,
     pub memory_mib: u64,
     pub disk_size_gib: u64,
+    /// Per-vCPU rvJIT code cache, in MiB. This is host memory: RVVM allocates it committed.
+    /// `0` keeps RVVM's own default (16 MiB). Compiling large programs in the guest is what
+    /// exhausts it — once the cache is full, blocks fall back to the interpreter.
+    pub jit_cache_mib: u64,
+    /// When true the work disk is opened without write-through, so the host page cache absorbs
+    /// guest writes. Faster; the trade is that a hard kill of the host process can lose more.
+    pub disk_writeback: bool,
 }
 
 impl Default for Hardware {
@@ -16,6 +23,10 @@ impl Default for Hardware {
             cpus: 2,
             memory_mib: 2048,
             disk_size_gib: 16,
+            // Twice RVVM's default: the measured cost of a full code cache is silent, it just
+            // becomes an interpreter. 64 MiB is the value worth raising to for big Rust/C++ builds.
+            jit_cache_mib: 32,
+            disk_writeback: false,
         }
     }
 }
@@ -26,6 +37,13 @@ impl Hardware {
             return Err(Error::new(
                 ErrorCode::Configuration,
                 "CPU count, memory and disk size must be positive",
+            ));
+        }
+        // The code cache is host memory times cpus, so a typo here can ask for terabytes.
+        if self.jit_cache_mib > 1024 {
+            return Err(Error::new(
+                ErrorCode::Configuration,
+                "jit cache must be 1024 MiB or less per CPU (0 keeps the RVVM default)",
             ));
         }
         self.disk_size_gib
@@ -42,6 +60,13 @@ const DEFAULT_CONFIG: &str = r#"# agent-vm.ini — paths are relative to this fi
 cpus = 2
 memory_mib = 2048
 disk_size_gib = 16
+# rvJIT code cache per vCPU, in MiB (host memory, allocated committed). 0 keeps RVVM's 16 MiB.
+# Raise it to 64 for large Rust/C++ builds in the guest; a full cache is not an error, it just
+# silently falls back to the interpreter.
+jit_cache_mib = 32
+# true opens the work disk without write-through, so the host page cache absorbs guest writes.
+# Faster; more is lost if the host process is killed rather than stopped.
+disk_writeback = false
 
 [ssh]
 user = root
@@ -140,6 +165,16 @@ impl Settings {
                 ("vm", "disk_size_gib") => {
                     settings.hardware.disk_size_gib = parse_number(&value)
                         .ok_or_else(|| config_error(path, index, "invalid disk size"))?
+                }
+                ("vm", "jit_cache_mib") => {
+                    settings.hardware.jit_cache_mib = parse_number(&value)
+                        .ok_or_else(|| config_error(path, index, "invalid JIT cache size"))?
+                }
+                ("vm", "disk_writeback") => {
+                    settings.hardware.disk_writeback =
+                        parse_bool(&value).ok_or_else(|| {
+                            config_error(path, index, "expected true or false")
+                        })?
                 }
                 ("paths", "image" | "template") => {
                     settings.image = nonempty_path(&value).map(|path| settings.base.join(path));
@@ -297,6 +332,14 @@ fn parse_number(value: &str) -> Option<u64> {
     value.parse().ok()
 }
 
+fn parse_bool(value: &str) -> Option<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "1" => Some(true),
+        "false" | "no" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 fn nonempty_path(value: &str) -> Option<PathBuf> {
     if value.is_empty() {
         None
@@ -379,6 +422,46 @@ disk = work/img.img
         let saved = Settings::load(&path, false).unwrap();
         assert_eq!(saved.disk, Some(disk));
         assert_eq!(saved.hardware.cpus, 4);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn the_performance_knobs_are_configurable_and_bounded() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-perf-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        // The shipped defaults are what a fresh config must carry.
+        let fresh = Settings::load(&path, true).unwrap();
+        assert_eq!(fresh.hardware.jit_cache_mib, Hardware::default().jit_cache_mib);
+        assert!(!fresh.hardware.disk_writeback);
+
+        std::fs::write(
+            &path,
+            "[vm]\ncpus=4\nmemory_mib=4096\ndisk_size_gib=16\njit_cache_mib=64\ndisk_writeback=yes\n[paths]\ndisk=work.img\n",
+        )
+        .unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        assert_eq!(settings.hardware.jit_cache_mib, 64);
+        assert!(settings.hardware.disk_writeback);
+        // Rewriting the disk path must not lose the tuning lines (they are not [paths]).
+        settings.persist_disk(&settings.disk.unwrap()).unwrap();
+        assert_eq!(
+            Settings::load(&path, false).unwrap().hardware.jit_cache_mib,
+            64
+        );
+
+        // 0 is a real value (RVVM's own default); an absurd one is refused before any allocation.
+        std::fs::write(&path, "[vm]\njit_cache_mib=0\n[paths]\ndisk=work.img\n").unwrap();
+        assert_eq!(
+            Settings::load(&path, false).unwrap().hardware.jit_cache_mib,
+            0
+        );
+        std::fs::write(&path, "[vm]\njit_cache_mib=8192\n[paths]\ndisk=work.img\n").unwrap();
+        assert!(Settings::load(&path, false).is_err());
+        std::fs::write(&path, "[vm]\ndisk_writeback=maybe\n[paths]\ndisk=work.img\n").unwrap();
+        assert!(Settings::load(&path, false).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
 

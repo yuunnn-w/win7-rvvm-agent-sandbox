@@ -22,8 +22,8 @@ NO-ARGUMENT USE:
 COMMANDS:
   agent-vm run [--config FILE] [--image FILE] [--disk FILE]
                [--memory-mib N] [--cpus N] [--disk-size-gib N]
-               [--network on|off] [--console file|stdio] [--console-log FILE]
-               [--console-log-limit-mib N] [--ephemeral] [--instance-file FILE]
+               [--console-log-limit-mib N] [--jit-cache-mib N] [--disk-writeback]
+               [--ephemeral] [--instance-file FILE]
   agent-vm start [run options]       Start in the background
   agent-vm stop [--config FILE] [--instance FILE]    Graceful shutdown
   agent-vm ports [--config FILE] [--instance FILE]   Show TCP/UDP publications
@@ -198,6 +198,10 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
                         Error::new(ErrorCode::Configuration, "console log limit overflow")
                     })?
             }
+            "--jit-cache-mib" => {
+                config.hardware.jit_cache_mib = number(cursor.text(&flag)?, &flag)?
+            }
+            "--disk-writeback" => config.hardware.disk_writeback = true,
             "--ephemeral" => config.ephemeral = true,
             // Held aside: --disk is applied after the loop and would otherwise overwrite
             // the instance path that was asked for explicitly.
@@ -351,6 +355,13 @@ fn run_arguments(config: &RunConfig) -> Vec<OsString> {
             .to_string()
             .into(),
     );
+    option(
+        "--jit-cache-mib",
+        config.hardware.jit_cache_mib.to_string().into(),
+    );
+    if config.hardware.disk_writeback {
+        arguments.push("--disk-writeback".into());
+    }
     if let Some(size) = config.expand_disk {
         option("--disk-size-gib", size.to_string().into());
     }
@@ -779,6 +790,42 @@ mod tests {
         assert_eq!(config.hardware.cpus, 4);
         assert_eq!(config.hardware.memory_mib, 4096);
         assert_eq!(config.hardware.disk_size_gib, 32);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn performance_flags_follow_the_same_precedence_as_hardware() {
+        // explicit command line > agent-vm.ini > built-in default (design rule 9).
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-perf-cli-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            "[vm]\njit_cache_mib=8\ndisk_writeback=false\n[paths]\ndisk=vm.img\n",
+        )
+        .unwrap();
+        std::fs::write(directory.join("vm.img"), b"disk").unwrap();
+        let mut cursor = Cursor::new(vec![
+            "--config".into(),
+            path.into_os_string(),
+            "--jit-cache-mib".into(),
+            "64".into(),
+            "--disk-writeback".into(),
+        ]);
+        let config = run_options(&mut cursor).unwrap();
+        assert_eq!(config.hardware.jit_cache_mib, 64);
+        assert!(config.hardware.disk_writeback);
+        // And the child of `start` must be told the same thing, or the setting only applies to `run`.
+        let arguments = run_arguments(&config);
+        let text = arguments
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("--jit-cache-mib 64"), "child args: {text}");
+        assert!(text.contains("--disk-writeback"), "child args: {text}");
         let _ = std::fs::remove_dir_all(directory);
     }
 
