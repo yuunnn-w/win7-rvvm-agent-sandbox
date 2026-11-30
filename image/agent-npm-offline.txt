@@ -18,8 +18,11 @@ solid-js@2.0.4
 preact@11.2.0
 
 # 构建与类型
+# vite 钉 7.3.8，plugin-react 钉 5.2.0：plugin-react 6.x 的 peer 只接受 vite ^8，而 vite 8 换用
+# rolldown，npm 上没有 linux-riscv64-musl 的原生绑定（来宾里启动即报 Cannot find native binding）。
+# 5.2.0 的 peer 是 ^4.2 || ^5 || ^6 || ^7 || ^8，是唯一既满足"能用 vite 7"又是当前线上可用的组合。
 vite@7.3.8
-@vitejs/plugin-react@6.3.0
+@vitejs/plugin-react@5.2.0
 rollup@4.69.1
 typescript@7.0.2
 tsx@4.23.15

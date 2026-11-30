@@ -159,6 +159,33 @@ cargo +nightly-2026-11-28 build --release \
   `apt` 缓存；这两条都会增加体积，默认不做。需要 glibc 生态的其他包时，正确做法是在
   构建机上重新生成 chroot，而不是在断网来宾里安装。
 
+### 4.4 依赖从哪来：已预置的两层缓存，和没有缓存的那些（0.4.0）
+
+预置分两个层次，界限要写清楚，否则容易误以为"断网什么都能装"：
+
+- **系统包（apk）**：`image/agent-dev-packages.txt` 里的东西已经装进文件系统，运行期不需要网络。
+  另外 `/opt/agent-apk-cache` 存了每个已装包的 `.apk` 与本地索引，所以误删文件可以离线修：
+  `apk fix <包>`、`apk add <已装过的包>`。它不提供"装新包"的能力。
+- **Node**：分两层。全局 CLI（`eslint`、`prettier`、`tsc`（TypeScript 7）、`vite` 7、`tsx`、
+  `nodemon`、`c8`、`ncu`、`http-server`）装在 `/usr/local`；前端项目库（react、vue、svelte、
+  tailwind、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 53 个，连同依赖）**不预铺
+  node_modules**，而是灌进 npm 的离线缓存。项目里这样用：
+
+  ```sh
+  npm install --offline react@19.3.1 react-dom@19.3.1 vite@7.3.8 @vitejs/plugin-react@6.3.0 \
+      tailwindcss@4.3.5 @tailwindcss/vite@4.3.5 zustand@5.1.0 axios@1.21.1 zod@4.6.7 vitest@5.1.2
+  ```
+
+  `--offline` 表示只用缓存，不碰网络。已装版本记在镜像的 `/etc/agent-npm-packages.txt`（全局）
+  与 `/etc/agent-npm-offline.txt`（缓存），清单源文件在 `image/`。不加版本号时 npm 会用缓存里的
+  元数据挑"最新"，可能挑到一个只发布 x86 原生绑定的版本（vite 8 就是这样）——所以**写清版本**。
+  想加新库就在构建期改清单重新灌缓存；`pnpm`/`yarn` 用的是各自的 store，不在这里。
+- **没有预置的缓存**：Python 的 `pip`、Rust 的 crates.io、Go 的 module cache、Maven 的 `~/.m2`、
+  RubyGems、CPAN、composer。这些项目的**依赖**要么已经以系统包形式存在（numpy/pandas/scipy、
+  gopls、ruby-rspec…），要么需要在联网机上先取回来：`pip download` 带 wheel、`cargo vendor`、
+  `GOMODCACHE` 打包传进来、`mvn -o` 配本地仓库。原因是它们体量太大（一套常见 crates/依赖闭包
+  就是几 GB），默认塞进镜像会把"随取随用的开发机"变成"半个仓库"。
+
 ### 内核与网络能力（0.3.1）
 
 来宾内核的相关开关一律 **built-in**，因为镜像里没有 `/lib/modules`——写成模块等于不存在
