@@ -151,17 +151,47 @@ threading.Thread(...)     # 永远到不了
 请求结束进程（不再依赖 C 运行时的退出路径）；Unix 仍是普通的 `process::exit`。这条也解释了之前记为
 "未解决"的那类噪声：见下。
 
-### 已定位：先前记录的"`start` 偶发早期退出"来自并发的验收脚本
+### 未通过：来宾发起的 `reboot` 会结束模拟进程
 
-上一节那条"未解决"（`background VM exited during startup: exit code 1`、串口停在 U-Boot autoboot）
-在本轮拿到了机制：**两条验收链同时在跑**（`chain.sh` 的两个实例加一条更早的 `run-all.sh`），
-每个阶段开头的 `taskkill /IM agent-vm.exe //F` 按映像名杀进程，把另一条链刚启动的后台 VM 一起杀掉了。
-退出码 1 是被外部终止的结果，不是本项目任何返回路径；串口停在 autoboot 只是"被杀时刚好引导到那里"。
-同一时刻 `rm` 那些工作盘报 `Device or resource busy` 也是同一个原因；同一条链里那次
-`stop_rc=1` 同样是它的 `stop` 进程被别的脚本杀掉了。
+单独一轮（无并发、干净工作盘 `work-reboot`，PE `789eebf3…` + 模板 `bdf031f4…`）：
+
+- 来宾里 `/sbin/reboot` 之后，串口依次是 `Sent SIGKILL to all processes` → `Requesting system reboot`
+  → `r8169 eth0: Link is Down` → **`reboot: Restarting system`，然后没有任何第二次引导**（整份串口日志里
+  `Linux version` 只出现一次）。
+- 宿主侧的 `agent-vm.exe` 进程直接消失（实例记录里记的 pid 已不存在），**而且没来得及清理实例记录与磁盘锁**：
+  `health`/`stop` 变成 `instance … is stale or still booting; no live private control channel`（rc=7），
+  下一次 `start` 会先看到 Busy。这说明进程是异常终止（不是我们任何返回路径——正常返回会删除实例记录），
+  与"关机后进程卡在退出路径"是两种不同的表现。
+- 上游钉住的 RVVM 源码里，syscon 的 `SYSCON_RESET` 走 `rvvm_reset_machine(machine, true)`，头文件写
+  "Reset the machine (Continues running if it was powered)"，同时 `rvvm_run_eventloop()` 的说明是
+  "returns when any machine is paused or powered off"——也就是说复位很可能让事件循环返回，
+  而我们的宿主没有"复位后重新进入事件循环"的逻辑。这次连返回路径都没走到，所以更可能是复位路径里
+  某个设备（我们的 NVMe/私有控制字符设备）在第二次 reset 时崩了。
+
+结论：**`reboot` 是已知缺陷，本轮没有修好**。当前可用路径是 `stop` 然后 `start`（实测都正常，见上）。
+`AGENTS.md` 原则 13、`README.md`、`docs/OPERATIONS.md` 里"reboot 原生复位并自动重连"的说法已按实测更正。
+留给下一轮的排查入口：在 shim 里给自定义设备补 `reset` 处理并检查二次复位；或在宿主侧把
+"事件循环返回但机器仍在 powered"识别为复位，重新进入事件循环而不是结束进程。
+异常停止之后的恢复能力（stale 记录能否被下一次 `start` 回收、ext4 日志恢复、已 sync 的数据是否还在）
+单独实测，见下一节。
+
+
+### 已定位：早前那些"偶发失败"和一次假的"reboot 成功"都来自并发
+
+`background VM exited during startup: exit code 1`、串口停在 U-Boot autoboot、`rm` 工作盘报
+`Device or resource busy`、以及某次 `stop_rc=1`——本轮拿到了共同机制：**两条验收链同时在跑**
+（`chain.sh` 的两个实例加一条更早的 `run-all.sh`），而每个阶段开头的 `taskkill /IM agent-vm.exe /F`
+按映像名杀进程，把另一条链刚启动的后台 VM（或它的 `stop` 客户端）一起杀掉了。退出码 1 是外部终止的结果，
+不是本项目任何返回路径；串口停在 autoboot 只是"被杀时刚好引导到那里"。
+
+同一种并发还制造过一次**假的通过**：那次 stability 记录 `reboot: 7s boot_id A -> B`，看起来来宾复位成功并
+重连；但 7 秒不足以跑完一次关机加引导，而当时另一条链的 VM 正好占着宿主的 22 端口——SSH/`health` 连到的是
+**别人的来宾**（它的 boot_id 恰好就是那个"B"）。上一节那条真正的 reboot 缺陷，就是这样被掩盖掉的。
 
 处理：验收改成**单条串行链 + 前值守卫**（先 `agent-vm stop`，再确认没有 VM 尺寸的 `agent-vm.exe`，
-否则直接中止而不是继续测量）。因此下面 §的 20 次启停统计是在没有并发干扰的前提下得到的。
+否则直接中止而不是继续测量）；阶段脚本在 SSH 之前先确认 `ports` 里 `0.0.0.0:22 … published` 真的成立
+（最多等 60 秒，因为来宾里 sshd 在 agent-control 之后才启动），否则以 rc=3 退出并打印 `ports`。
+下面所有启停/复位/空间回收的数字都满足这条前提。
 
 
 

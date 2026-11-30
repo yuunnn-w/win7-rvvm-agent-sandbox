@@ -78,7 +78,12 @@ RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿
 
 `run` 持有全局锁与磁盘锁，RVVM 事件循环在服务线程运行；`start` 派生后台 `run`。无参数 exe 在已有实例时只附加原生 root SSH；新实例显示串口日志后附加 SSH。控制台不是服务，关闭它不会关机。
 
-RVVM 上游 `reboot` 对同一机器执行 reset state 并重跑固件，`poweroff` 才退出事件循环。控制台通过后台实例与 SSH 可用性重连，不拦截或重写来宾命令。
+RVVM 上游把 `poweroff` 与 `reboot` 都交给 `rvvm_reset_machine()`：`poweroff` 是 `reset=false`，`reboot` 是
+`reset=true`（头文件称"Continues running if it was powered"），而 `rvvm_run_eventloop()` 的约定是
+"returns when any machine is paused or powered off"。**实测（0.3.0）来宾发起的 `reboot` 会让我们的宿主进程结束，
+没有第二次引导**：我们既没有在事件循环返回后重新进入它，也没能确认复位路径里的哪个设备崩了
+（实例记录都没被清理，说明不是正常返回）。所以现在控制台的重连路径只覆盖 `stop`/`start`，
+`reboot` 记为未实现，见 `docs/VERIFICATION.md`。
 
 实例记录包含 PID 和控制端口但需真实健康检查；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。
 

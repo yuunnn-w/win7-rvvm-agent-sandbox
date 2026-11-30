@@ -16,7 +16,10 @@
 10. 无参数首次运行只生成同目录配置；没有 image/disk 时拒绝启动；已有 disk 优先，缺失 disk 才需要 image 创建。
 11. 配置相对路径以配置目录为基准；仅镜像时在 exe 的 disk/ 下派生工作盘并回写 disk。
 12. 新模板使用 GPT；旧 MBR 兼容。raw 扩容由 Linux sfdisk/growpart/resize2fs 消费（Alpine 的 gptfdisk 不提供 sgdisk），不在宿主实现私有分区逻辑。
-13. 无参数控制台与后台服务分离，已有 VM 只附加 root SSH；poweroff 退出控制台，reboot 复用 RVVM 原生 reset 并重连。
+13. 无参数控制台与后台服务分离，已有 VM 只附加 root SSH；poweroff 退出控制台。**来宾发起的 `reboot` 目前不工作**：
+    实测（0.3.0，模板 `bdf031f4…` + PE `789eebf3…`）来宾停在 `reboot: Restarting system` 后没有第二次引导，
+    模拟进程直接消失且来不及清理实例记录（见 `docs/VERIFICATION.md` 的"未通过"）。在实现它之前，
+    文档必须写"用 `stop` 再 `start`"，不要承诺复位后自动重连。
 14. 全局锁＋工作盘锁禁止双 VM，强杀后不删除锁；只信任通过控制通道验证的实例记录。不能保证强杀时未落盘数据。
 15. 启动容量必须 >= raw／文件系统逻辑容量和 ext4 实际已用空间的 120%，按 MBR/GPT 分区偏移检查。
 16. 实际验证必须区分 core、真实代理、完整 RVVM 链接、真实来宾、Wine 和真实 Win7。
