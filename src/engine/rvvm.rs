@@ -312,6 +312,7 @@ pub fn run(config: &RunConfig) -> Result<RunReport> {
             &config.instance_file,
             &config.ports_file,
             control_port,
+            Some(&actual_disk),
         )?)
     } else {
         None

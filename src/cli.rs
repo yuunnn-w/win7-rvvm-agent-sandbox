@@ -402,7 +402,8 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
     println!("stopped=true\npid={}", target.pid);
     // Only derivable when the record follows the default `<disk>.instance.json` naming; with an
     // explicit `--instance-file` we cannot know the disk, and that must not fail the stop.
-    if let Some(disk) = instance::disk_path(&path) {
+    let disk = target.disk.clone().or_else(|| instance::disk_path(&path));
+    if let Some(disk) = disk {
         if !wait_for_disk_release(&disk, std::time::Duration::from_secs(30)) {
             eprintln!(
                 "agent-vm: the work disk is still held by the stopped process; wait for it to be \

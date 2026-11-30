@@ -12,6 +12,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct Instance {
     pub pid: u32,
     pub control_port: u16,
+    /// The work disk this record belongs to, when it is known.
+    ///
+    /// Older records (and ones written by a version that did not store it) have `None`, and the
+    /// caller falls back to deriving the name from the record path.
+    pub disk: Option<PathBuf>,
 }
 
 pub struct InstanceGuard {
@@ -20,7 +25,12 @@ pub struct InstanceGuard {
 }
 
 impl InstanceGuard {
-    pub fn create(path: &Path, ports_path: &Path, control_port: u16) -> Result<Self> {
+    pub fn create(
+        path: &Path,
+        ports_path: &Path,
+        control_port: u16,
+        disk: Option<&Path>,
+    ) -> Result<Self> {
         if let Some(parent) = path
             .parent()
             .filter(|parent| !parent.as_os_str().is_empty())
@@ -38,6 +48,15 @@ impl InstanceGuard {
             ("control_port", Json::Number(control_port as u64)),
             ("started_unix", Json::Number(started)),
             ("version", Json::string(crate::VERSION)),
+            // Recorded so `stop` can wait for this exact disk's lock to be released even when the
+            // record was placed somewhere custom by --instance-file.
+            (
+                "disk",
+                Json::string(
+                    disk.map(|path| path.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ),
+            ),
         ]);
         let mut file = std::fs::File::create(path)
             .map_err(|error| Error::io(format!("write instance {}", path.display()), error))?;
@@ -109,7 +128,17 @@ pub fn read_record(path: &Path) -> Result<Instance> {
         .and_then(|value| u16::try_from(value).ok())
         .filter(|value| *value != 0)
         .ok_or_else(|| Error::new(ErrorCode::Integrity, "invalid instance control port"))?;
-    Ok(Instance { pid, control_port })
+    // Absent or empty on records written before the disk was stored.
+    let disk = value
+        .get("disk")
+        .and_then(Json::as_str)
+        .filter(|text| !text.is_empty())
+        .map(PathBuf::from);
+    Ok(Instance {
+        pid,
+        control_port,
+        disk,
+    })
 }
 
 /// The work disk a record file belongs to (`<disk>.instance.json` -> `<disk>`).
