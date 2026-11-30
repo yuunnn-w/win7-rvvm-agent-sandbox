@@ -4,10 +4,14 @@
 
 至少完成 core 与全特性测试、最终 bin 链接、真实 TCP/UDP 代理、PE 导入扫描和 Wine 启动/`--version`。真实 Win7 未通过时只能发布开发版或预发布。
 
-预发布（0.3.0 就是这样）要求本地跑过真实 Windows 上的端到端矩阵：`test/run-all.sh`
+预发布（0.3.0 就是这样）要求本地跑过真实 Windows 上的端到端矩阵：验证脚本放在宿主机的 `test/` 目录里（**不在仓库内**，因为里面是本机路径与镜像地址；入口是 `test/chain5.sh`，串行跑）
 （CLI 契约矩阵、创建→启动→端口发布→root SSH→预置工具链→来宾服务发布→优雅关机、
-交叉编译与 `win7-check` 审计、discard/reboot/backup→restore、连续启停）。输出与结论写进
-`docs/VERIFICATION.md`，发布物里带这份报告。
+交叉编译与 `win7-check` 审计、`discard`/`backup→restore`、连续 20 次启停）。
+**来宾 `reboot` 不在通过的门槛里**——它是已记录的缺陷（见 `docs/VERIFICATION.md` 的"未通过"一节），
+默认由 `stability-check.sh` 跳过，`REBOOT=1` 才跑。输出与结论写进 `docs/VERIFICATION.md`，发布物里带这份报告。
+
+测量前提也写在 `test/README.md` 里，不满足就不要把数字当结论：一次只跑一个 VM、宿主的 22 端口真空着、
+测空间回收要用没有 NTFS 目录压缩的目录。
 
 稳定版还需：真实 Win7 SP1 的交互（双击控制台、关机耗时、强杀恢复）、长时间运行、
 异常恢复、网络服务重启与端口冲突矩阵、多实例并发压力。

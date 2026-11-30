@@ -36,7 +36,7 @@
 
 ### Windows 端到端（最终交付物：模板 `bdf031f4…` + PE `789eebf3…`）
 
-`test-run/final-check.sh`（脚本在合并后位于 `test/`），完整输出 `out-final-check.log`：
+验证脚本在宿主机的 `test/` 目录（不在仓库内；本轮部分阶段是在同盘的 `test-run/`、`D:gent-vm-trim-test` 里跑的，产物与 HEAD 一致，原因见 `test/README.md`）。完整输出就是同目录下的 `out-*.log`。
 
 - `create --image agent-template.img --disk work-final/w.img` → 工作盘 16 GiB 逻辑 / `allocated_bytes=6,978,662,400`。⚠️ 这个数**不是**稀疏占用：`D:\Code\Rust` 整棵树带目录级 NTFS 压缩，复制过去的模板与工作盘都是压缩文件（`Get-Item` 属性里有 `Compressed`），所以 6.5 GB 是压缩后的体积（同一张盘 `guest_fs_used_bytes=11,099,574,272`）。空间回收的测量因此换到未压缩目录里做，见"discard/fstrim 的正式测量"。
 - `start` → **21 秒**内 `agent-control: ready`；`ports` 显示 `tcp 0.0.0.0:22 0.0.0.0:22 published`；`health` 返回 `image_release=alpine-3.24.4`、`disk_free_bytes=6,061,391,872` 与来宾 `boot_id`。
