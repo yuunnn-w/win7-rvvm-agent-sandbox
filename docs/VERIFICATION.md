@@ -213,36 +213,19 @@ threading.Thread(...)     # 永远到不了
 根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
 在新模板上端到端成立。
 
-### 实现 reboot 之后的复测（PE `2fc1bc86…` + 模板 `bdf031f4…`，未压缩目录）
+### 最终一轮验证（PE `f27538db…` = HEAD `fe6f2e6`，模板 `bdf031f4…`，未压缩目录）
 
-同一条链（`test/chain5.sh` 的形式）在 `D:\agent-vm-r2` 上重跑，日志在 `test/`/该目录的 `out-*.log`：
-
-| 阶段 | 结果 |
+| 项 | 实测 |
 |---|---|
-| `reboot-check.sh` | **rc=0**。`/sbin/reboot` → **28 秒**后 SSH 回到新来宾（`boot_id` 变化），串口里第二个 `Linux version`；VM 进程与锁全程不变；`health` 返回新 `boot_id`；之后 `stop` rc=0，残留 VM 进程 0 |
-| `final-check.sh` | **rc=0**。`start` → **13 秒**就绪；22 与 8831 都 published；root SSH、预置工具链、`c-ok`/`go-ok`、宿主 `curl` 200；`stop` **rc=0、5 秒** |
-| `stability-check.sh`（带 `REBOOT=1`） | **rc=0**。`discard` 仍然成立：写 1 GiB → 宿主 **+1024 MiB**，删除 → 自动回收 **1023 MiB**，`agent-fstrim` 只剩 54.9 MiB 可回收；**来宾 `reboot` 45 秒**回来（`boot_id` 变化、`health` 正常、进程数没有增加）；`backup → verify → restore → 能开机`（`restored-boot-ok`）；10 次 `start/stop` 全部 `lingering_vm=no`，关机 8–9 秒 |
-| 连续启停的诚实读数 | `start 失败=0`，就绪 **20–22 秒（10 次里有 1 次 50 秒）**——那一次仍然成功，只是超过了脚本自设的 30 秒告警线。上一轮同样条件下的 20 次全部落在 16–18 秒，说明这是宿主负载导致的离群值，不是锁或引导路径的问题 |
-| 脚本侧修的两处 | `stability-check.sh` 的 `wait_ready()` 复用了调用方的循环变量 `i`（导致 20 行都印成 `cycle 01`），已改用独立变量；`run-cli-checks.sh` 开头的 `taskkill` 在没有进程时返回非零，会把 `set -eu` 的脚本直接终止（表现为"矩阵没有输出、rc=1"），已加 `|| true` |
+| `reboot-check.sh` | **rc=0**。`/sbin/reboot` → **21–28 秒**后 SSH 重新可用，`boot_id` 变化，串口里 `Linux version` 出现 **2 次**；VM 进程、实例记录与磁盘锁全程不变；`health` 返回**新的** `boot_id`；随后 `stop` rc=0，按工作集统计残留 VM 进程 = 0 |
+| `stability-check.sh`（`REBOOT=1 CYCLES=10`） | **rc=0**。reboot 45 秒回来；`discard` 仍然成立（写 1 GiB → 宿主 +1024 MiB，删除 → 自动回收 1023 MiB）；`backup→verify→restore→能开机`（`restored-boot-ok`）；10 次启停全部 `lingering_vm=no`，就绪 20–22 秒、关机 8–9 秒（这台机器当时被 5 个修复前遗留的、无法结束的进程占了约 5 个核，见 `docs/TROUBLESHOOTING.md`） |
+| `final-check.sh` | **rc=0**（`start` 13–16 秒就绪、22 与 8831 published、curl 200、`stop` rc=0 5 秒） |
+| `run-cli-checks.sh` 矩阵 | **PASS=32 / FAIL=1**。`--instance-file`、`ports`、8831 发布这些之前失败的项目现在全部通过（其中两条是矩阵脚本自己的时序缺陷：查得太早、漏了 `--instance-file`，已修） |
+| 唯一仍失败的一条 | `restart same disk after stop (lock released)`：`file serial initialization failed for console log work/work2.img.serial.log`。**同样的"停这张盘→再启动这张盘"在独立探测里第一次就被接受**（`probe-timing.sh`：`attempt 1: start accepted`），在 20 次启停里也没有失败过；矩阵是在同一轮里连续"停 A→起 B→停 B→立刻再起 B"，中间还夹着大 I/O，Windows 释放句柄更慢。结论：这是已定位、已缓解（等 PID 退出 + shim 有界重试）、但未彻底消除的时序项，不是锁语义错误。下一轮候选：日志被占时改追加/换名而不是失败 |
 
-### CLI 契约矩阵（PE `a1df7643…` + 模板 `bdf031f4…`）：32 通过 / 1 条时序敏感
-
-`test/run-cli-checks.sh`（矩阵）全部逐项打印结果，最终统计 **`PASS=32 FAIL=1`**：
-
-- 通过的部分覆盖：`--version`/`--help`；无参数首启生成 ini 与默认 2 vCPU/2048 MiB/16 GiB；
-  缺 image/disk 拒绝（rc=3）；`create`；拒绝小于实际占用的容量（rc=3）；`inspect` 报告已用容量与 120% 门禁；
-  `backup` → `verify`（正确哈希通过、错误哈希 rc=8 拒绝）→ `restore`；`reset` 需要 `--yes`；
-  启动、单实例锁拒绝第二次启动、`health`、`ports` 列出已发布服务；root SSH；来宾内预置工具链版本；
-  来宾服务（8831）自动发布到宿主同端口并可访问；`inspect --hash`；`--instance-file` 下的第二实例与锁释放；
-  8 条并发隧道。
-- 唯一失败的一条：`restart same disk after stop (lock released)`（rc=7）。原因是 **`stop` 返回时那个 VM 进程还在被操作系统回收**：
-  实例记录已删除（所以 `stop` 正常返回），但磁盘/全局锁要等进程真正结束才归还，紧接着的 `start` 会看到 Busy(退出码 5)。
-  同一序列在等进程消失之后就通过了——见上面"第二实例"的定点复现（`start b rc=0`、`health b rc=0`）。
-  所以这是时序敏感的一条，不是锁语义的错误：**脚本要在 `stop` 之后等 VM 进程消失再启动**（`chain5.sh` 的守卫就是这么做的）。
-  产品侧可以考虑在 `start` 里对锁做几秒重试（与宿主端口冲突的处理一致），本轮没有实现，记在这里作为下一步的候选。
-- 另有一条**不是失败但需要说明**：9c 的 64 MiB 长连接 `curl` 在 120 秒超时（收到 56.6 MiB）。当时宿主上还有
-  几个无法回收的旧 VM 进程各占一个核，模拟网卡的吞吐因此明显低于早先的测量；同一检查在更早的轮次是通过的。
-  长连接的正确性由"8 条并发连接全部成功"与前面的隧道检查覆盖，这条不作为回归，但也不声称在当前机器条件下复测通过。
+**为消除它做的三步**（都有测试或实测）：`stop` 等工作盘锁可再取得（`950b19f`）→ 发现锁先关、日志后关，
+改为等**记录的 PID 真的退出**（`566e153`，Windows `OpenProcess`+`GetExitCodeProcess`，POSIX `kill(pid,0)`；
+实例记录同时保存工作盘路径 `0720d82`）→ shim 给串口日志的打开加最多 10 秒的有界重试（`fe6f2e6`）。
 
 ### 已定位并修复：`--instance-file` 在 `run`/`start` 上被忽略
 
@@ -280,14 +263,15 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 **共享默认路径的固有冲突**：另一个还活着的 VM（被我先前强杀脚本留下的孤儿）占着同一份
 `logs/serial.log`，新的 `start` 以 TRUNC 打开它时被 Windows 拒绝（sharing violation）。
 这解释了为什么所有其它阶段（显式传 `--console-log <自己目录>/serial.log`）都正常。
-结论与限制写进 CHANGELOG：**默认日志按目录而不是按盘命名**是已知限制，多盘场景请显式传
-`--console-log`；更合适的默认值（`<disk>.serial.log`）留给后续版本决定。
+结论：这不是"多盘场景请自己传参数"的限制，而是默认值取错了对象。**已改成按工作盘命名**
+（`<disk>.serial.log`，与 `.instance.json`/`.ports.json` 同族，`7595e34`），显式 `--console-log` 仍然优先，
+两种参数顺序都有测试。改完之后矩阵里那两条无关盘的串口失败消失。
 
 另外这里还澄清了一个使用约定（不是缺陷）：用 `--disk` 显式驱动 CLI 时，`health`/`ports`/`stop`
 要么带 `--instance-file`（或 `--instance`），要么走 `agent-vm.ini`——不带参数时它们按设计从 ini 里找
 当前 disk。矩阵脚本一开始漏了这点，已按文档写法补上。
 
-### 已实现并实测通过：来宾 `reboot`
+### 已实现：来宾 `reboot`（根因与首次验证）
 
 先前记为"未通过"的那项已经修好。根因不在复位信号，而在**固件的加载方式**：
 `rvvm_reset_machine(m,true)` 只是把 `power_state` 设成 `RVVM_POWER_RESET` 并唤醒事件循环，真正的处理在
