@@ -374,6 +374,7 @@ ruby-pg
 ruby-sqlite3
 ruby-concurrent-ruby
 ruby-libs
+# 注意：8.4 有 php84-opcache，8.5 这一版没有单独的 opcache 子包（实测索引里没有）。
 php85-mbstring
 php85-intl
 php85-gd
