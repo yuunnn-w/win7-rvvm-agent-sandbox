@@ -88,6 +88,20 @@ RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿
 `rvvm_load_firmware`（首次加载由 `rvvm_start_machine` 走同一条路径），机器释放时删掉该文件。
 `reboot` 的实测时序见 `docs/VERIFICATION.md`。
 
-实例记录包含 PID、控制端口与工作盘路径，但仍需真实健康检查（记录里的磁盘只用于 `stop` 之后确认该盘的锁已归还，不作为存活的证据）；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。
+实例记录包含 PID、控制端口与工作盘路径，但仍需真实健康检查（记录里的磁盘只用于 `stop` 之后确认该盘的锁已归还，不作为存活的证据）；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入（默认 write-through，可用 `disk_writeback` 关掉，见 §9）与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。
 
 磁盘备份、恢复、重置和稀疏 TRIM 保持独立。文件浏览、编辑和复制不在磁盘模块中实现，全部交给原生 SSH/SFTP。
+
+## 9. 执行模型与性能
+
+**一个来宾 hart 就是一条宿主线程**：librvvm 在启动机器（以及复位后重新 spawn）时为每个 hart 建一条线程
+（`src/cpu/riscv_hart.c` 里的 `thread_create(riscv_hart_run_thread, vm)`），指令翻译由 rvJIT 完成。
+所以 `--cpus 4` 是真并行——四条真实线程由宿主调度器放到真实核上（我们不绑核，也不预留亲和性）。
+代价是每条来宾指令都要经过翻译，单核吞吐低于原生；vCPU 数超过宿主物理核时只是互相抢时间。
+
+两处显式的取舍开关（用法见 `docs/OPERATIONS.md` §1.2）：
+
+- `RVVM_OPT_JIT_CACHE`（**每 vCPU** 的代码缓存，默认 32 MiB）：写满不报错、不告警，只是不再翻译新的代码块，
+  之后的执行退回解释器。大项目编译正是这种负载，实测差值见 `docs/VERIFICATION.md`。
+- `agent_disk_init` 里的 `RVVM_BLK_SYNC`：默认开启，即 write-through（来宾确认写入 = 宿主已经拿到）。
+  `disk_writeback` 换的是宿主页缓存吸收写入；正常关机路径自己 `sync`，所以两种设置的区别只在宿主被强杀时体现。

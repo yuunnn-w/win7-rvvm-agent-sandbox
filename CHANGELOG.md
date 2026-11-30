@@ -1,5 +1,18 @@
 # 变更记录
 
+## 0.3.1 — 2026-11-30
+
+目标是同一件事：让这台虚拟机更像一台普通 Linux 主机。全部改动都不增加常驻进程。
+
+- **来宾网络能力补齐（内核）**：`TUN`、`BRIDGE`、`VETH`、`WIREGUARD`、`NF_TABLES`（inet/ipv4/ipv6/arp 家族与 `NFT_*`）、`NF_CONNTRACK`/`NF_NAT`/`NF_NAT_MASQUERADE`、`IP_NF_IPTABLES`/`IP6_NF_IPTABLES` 全部改成 **built-in**。原因是一条实测事实，不是猜测：这些原本是 `=m`，而镜像里没有 `/lib/modules`，所以它们等于不存在——来宾里表现为 `ip tuntap add` 报 `open: No such file or directory`。
+- **`iptables -t nat` 的 MASQUERADE（真实缺口）**：补测时发现来宾的 `iptables` 是 v1.8.13 的 **nf_tables 后端**，`iptables -t nat -A POSTROUTING -j MASQUERADE` 失败并报 `Extension MASQUERADE revision 0 not supported, missing kernel module?`。`NFT_MASQ`/`NF_NAT_MASQUERADE` 都已 built-in，缺的是 nft 兼容层要的 xt 目标：现在打开 `NETFILTER_XT_TARGET_MASQUERADE`、`NETFILTER_XT_NAT`，以及容器/防火墙规则常用的 `xt_LOG/CONNTRACK/MULTIPORT/ADDRTYPE/STATISTIC/COMMENT`。之前写的 `IP_NF_TARGET_MASQUERADE` 在 6.18 里已经不是这个符号了，静默无效——这类"设了但内核里没有"的情况由 `docs/SUPPLY_CHAIN.md` 的新检查项兜住。
+- **预置包**：`nftables`、`iptables`、`wireguard-tools`、`ethtool`（`image/check-packages.py` 对 248 个名字全部解析通过）。已安装内容 1340 个包。
+- **swap**：工作盘首次启动时创建并启用 2 GiB swapfile（`guest/agent-firstboot`），**每次启动都启用**；`AGENT_SWAP_MIB` 调大小或设 `0` 关闭；`/etc/fstab` 条目写在真正生成 fstab 的地方（`image/build-template.sh`）。第一版做在 provisioning 里，被随后的 fstab 重写丢掉：文件在、`/proc/swaps` 空——这条现在由"第二次启动同一张盘必须仍能看到 swap"的实测覆盖。
+- **两项性能设置**（`docs/OPERATIONS.md` §1.2、`docs/ARCHITECTURE.md` §9）：`jit_cache_mib`（默认从硬编码的 16 MiB 改为 32 MiB，可填 `0` 用上游默认，上限 1024）与 `disk_writeback`（默认 `false`）。实测同一个 1200 函数的 C 负载：16 MiB **214,957 ms** → 32 MiB **89,177 ms（2.4×）** → 64 MiB 83,462 ms（再多 7%）；磁盘 384 MiB+`fsync` write-through 1,921 ms vs writeback 1,613 ms（-16%），所以 writeback 只做开关不改默认。
+- **文档与检查**：`docs/SUPPLY_CHAIN.md` 的内核检查清单加上这些开关并说明"写成 `m` 等于不存在"；`docs/ARCHITECTURE.md` 新增 §9 说明一个 vCPU 就是一条宿主线程（`rvvm/src/cpu/riscv_hart.c`）以及两处开关的代价。
+
+实测数据、模板哈希与仍未验证的部分见 `docs/VERIFICATION.md` 的 0.3.1 一节。
+
 ## 0.3.0 — 2026-11-29
 
 面向完全断网的 Win7 部署机：来宾工具链一次装全，运行期不再需要任何网络安装。

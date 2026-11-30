@@ -39,8 +39,11 @@ make -C "$SRC" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- O="$OUT" defconfig
   --set-val NF_CONNTRACK y --set-val NF_CT_PROTO_TCP y --set-val NF_CT_PROTO_UDP y \
   --set-val NF_NAT y --set-val NF_NAT_MASQUERADE y \
   --set-val IP_NF_IPTABLES y --set-val IP_NF_NAT y --set-val IP_NF_MANGLE y \
-  --set-val IP_NF_TARGET_MASQUERADE y --set-val IP6_NF_IPTABLES y \
-  --set-val IP_VTI y --set-val NETFILTER_XT_MATCH_COMMENT y \
+  --set-val IP6_NF_IPTABLES y \
+  --set-val NETFILTER_XT_NAT y --set-val NETFILTER_XT_TARGET_MASQUERADE y \
+  --set-val NETFILTER_XT_TARGET_LOG y --set-val NETFILTER_XT_MATCH_CONNTRACK y \
+  --set-val NETFILTER_XT_MATCH_MULTIPORT y --set-val NETFILTER_XT_MATCH_ADDRTYPE y \
+  --set-val NETFILTER_XT_MATCH_COMMENT y --set-val NETFILTER_XT_MATCH_STATISTIC y \
   --disable RISCV_ISA_V --disable RISCV_ISA_V_DEFAULT_ENABLE
 make -C "$SRC" ARCH=riscv CROSS_COMPILE=riscv64-linux-gnu- O="$OUT" olddefconfig
 KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=offline SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-0} \
