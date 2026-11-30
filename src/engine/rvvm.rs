@@ -443,7 +443,6 @@ fn unique_ephemeral(path: &Path) -> PathBuf {
     PathBuf::from(value)
 }
 
-#[cfg(unix)]
 /// Materialize the embedded firmware image at a path, because a reset re-loads it from there.
 ///
 /// Candidates: beside the executable (that is where the tool already writes its config), then the
@@ -477,6 +476,7 @@ fn firmware_image() -> Result<Option<PathBuf>> {
     Ok(None)
 }
 
+#[cfg(unix)]
 fn path_cstring(path: &Path) -> Result<CString> {
     use std::os::unix::ffi::OsStrExt;
     CString::new(path.as_os_str().as_bytes())
