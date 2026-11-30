@@ -194,7 +194,11 @@ pub fn start_background(
     // made a perfectly healthy VM look like a timeout. A start that has to prepare a disk therefore
     // gets a longer clock; an ordinary start of an existing disk keeps the short one so a broken VM
     // is still reported quickly.
-    let budget = if ephemeral || !disk.exists() { 600 } else { 120 };
+    let budget = if ephemeral || !disk.exists() {
+        600
+    } else {
+        120
+    };
     let deadline = Instant::now() + Duration::from_secs(budget);
     loop {
         if let Ok(instance) = read(instance_file) {
@@ -314,7 +318,10 @@ mod tests {
 
         remove_ephemeral(&disk, 4242);
 
-        assert!(!copy.exists(), "the 16 GiB clone must not outlive the child");
+        assert!(
+            !copy.exists(),
+            "the 16 GiB clone must not outlive the child"
+        );
         assert!(!lock.exists());
         assert!(disk.exists(), "the requested work disk is never touched");
         let _ = std::fs::remove_dir_all(&directory);
