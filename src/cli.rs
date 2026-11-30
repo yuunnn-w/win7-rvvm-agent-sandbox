@@ -9,7 +9,7 @@ use crate::json::Json;
 use crate::platform;
 use crate::settings::{self, Settings};
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 const HELP: &str = r#"agent-vm — a simple transparent riscv64 Linux VM
 
@@ -395,33 +395,29 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    // The instance record is removed before the process finishes closing its file handles, so a
-    // caller that starts the same disk immediately can still hit "Busy" or a serial log held by
-    // the dying VM. Waiting for the work-disk lock to come back makes `stop` mean "the disk is
-    // free", which is what every caller assumes next.
+    // The instance record and the disk lock go before the process finishes closing every handle,
+    // so a caller that starts the same disk right away can still find its serial log busy. The
+    // condition that covers all of them is the process being gone.
     println!("stopped=true\npid={}", target.pid);
-    // Only derivable when the record follows the default `<disk>.instance.json` naming; with an
-    // explicit `--instance-file` we cannot know the disk, and that must not fail the stop.
-    let disk = target.disk.clone().or_else(|| instance::disk_path(&path));
-    if let Some(disk) = disk {
-        if !wait_for_disk_release(&disk, std::time::Duration::from_secs(30)) {
-            eprintln!(
-                "agent-vm: the work disk is still held by the stopped process; wait for it to be \
-                 reclaimed before starting this disk again"
-            );
-        }
+    if !wait_for_process_exit(target.pid, std::time::Duration::from_secs(30)) {
+        eprintln!(
+            "agent-vm: the stopped VM process has not been reclaimed by the OS yet; its files may \
+             still be busy for a moment"
+        );
     }
     Ok(0)
 }
 
-/// Whether the exclusive work-disk lock can be taken again within `budget`.
+/// Whether the stopped VM's process id is gone within `budget`.
 ///
-/// Taking and dropping that lock asks the OS exactly what a new `start` would ask it, so this
-/// is the same lock observed from the caller's side rather than a second locking scheme.
-fn wait_for_disk_release(disk: &Path, budget: std::time::Duration) -> bool {
+/// The instance record is deleted and the disk lock released *before* the process finishes
+/// closing every handle, so waiting on the lock is not enough: the serial log of that disk was
+/// still busy when the next `start` tried to truncate it. A terminated process has released all
+/// of them, so that is the condition to wait for.
+fn wait_for_process_exit(pid: u32, budget: std::time::Duration) -> bool {
     let until = std::time::Instant::now() + budget;
     loop {
-        if platform::DiskLock::acquire(disk).is_ok() {
+        if platform::process_exited(pid) {
             return true;
         }
         if std::time::Instant::now() >= until {
@@ -670,34 +666,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn disk_release_is_observed_from_the_callers_side() {
-        let directory =
-            std::env::temp_dir().join(format!("agent-vm-stoplock-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).unwrap();
-        let disk = directory.join("vm.img");
-        std::fs::write(&disk, b"disk").unwrap();
-        let budget = std::time::Duration::from_millis(400);
+    fn a_live_process_is_not_reported_as_exited() {
+        // Our own pid is the simplest guaranteed-live process; an id that large cannot be in use,
+        // so it must read as gone rather than hanging for the whole budget.
         assert!(
-            wait_for_disk_release(&disk, budget),
-            "an unlocked disk is free"
-        );
-
-        let held = platform::DiskLock::acquire(&disk).expect("lock the test disk");
-        let started = std::time::Instant::now();
-        assert!(
-            !wait_for_disk_release(&disk, budget),
-            "a held lock must not report free"
+            !wait_for_process_exit(std::process::id(), std::time::Duration::from_millis(300)),
+            "the current process is running"
         );
         assert!(
-            started.elapsed() >= budget,
-            "the wait has to last the whole budget"
+            wait_for_process_exit(u32::MAX, std::time::Duration::from_millis(100)),
+            "an id that was never used is gone"
         );
-        drop(held);
-        assert!(
-            wait_for_disk_release(&disk, budget),
-            "after release the disk is free again"
-        );
-        let _ = std::fs::remove_dir_all(&directory);
     }
 
     fn config_text(image: &str, disk: &str) -> String {

@@ -8,6 +8,9 @@ use std::path::Path;
 
 unsafe extern "system" {
     fn TerminateProcess(process: *mut core::ffi::c_void, code: u32) -> i32;
+    fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut core::ffi::c_void;
+    fn GetExitCodeProcess(process: *mut core::ffi::c_void, code: *mut u32) -> i32;
+    fn CloseHandle(handle: *mut core::ffi::c_void) -> i32;
     fn GetDiskFreeSpaceExW(
         path: *const u16,
         available: *mut u64,
@@ -50,6 +53,30 @@ unsafe extern "system" {
         old: *mut u32,
     ) -> i32;
     fn VirtualFree(address: *mut core::ffi::c_void, size: usize, kind: u32) -> i32;
+}
+
+/// Whether a process id is no longer running.
+///
+/// PROCESS_QUERY_LIMITED_INFORMATION (0x1000) works for a detached child regardless of the
+/// access token it was started with; OpenProcess failing with ERROR_INVALID_PARAMETER (87) means
+/// the id is not in use. A process that has exited reports a real exit code instead of the
+/// STILL_ACTIVE sentinel (259), which is exactly the moment its handles - the work disk, its
+/// serial log, the locks - are gone.
+pub fn process_exited(pid: u32) -> bool {
+    const QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    const STILL_ACTIVE: u32 = 259;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    unsafe {
+        let handle = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_INVALID_PARAMETER);
+        }
+        let mut code = 0u32;
+        let queried = GetExitCodeProcess(handle, &mut code);
+        CloseHandle(handle);
+        // A failed query or a real exit code both mean it is not running any more.
+        queried == 0 || code != STILL_ACTIVE
+    }
 }
 
 /// Ends this process immediately, without running the C runtime's exit handlers.

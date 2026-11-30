@@ -13,10 +13,13 @@ mod windows;
 pub use lock::{lock_path, DiskLock};
 
 #[cfg(unix)]
-pub use unix::{allocated_size, available_space, make_sparse, preflight_host, terminate_self};
+pub use unix::{
+    allocated_size, available_space, make_sparse, preflight_host, process_exited, terminate_self,
+};
 #[cfg(windows)]
 pub use windows::{
-    allocated_size, available_space, make_sparse, preflight_host, replace_file, terminate_self,
+    allocated_size, available_space, make_sparse, preflight_host, process_exited, replace_file,
+    terminate_self,
 };
 
 /// The nearest existing path at or above `path`.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{Error, Result};
 use crate::platform::existing_ancestor;
+use std::ffi::c_int;
 use std::fs::File;
 use std::path::Path;
 
@@ -70,6 +71,23 @@ pub fn make_sparse(_file: &File) -> Result<()> {
 
 pub fn preflight_host(_path: &Path) -> Result<()> {
     Ok(())
+}
+
+/// Whether a process id is no longer running: `kill(pid, 0)` reports ESRCH once it is gone.
+/// EPERM means the process exists but belongs to someone else, which counts as running.
+pub fn process_exited(pid: u32) -> bool {
+    const ESRCH: i32 = 3;
+    let target = c_int::try_from(pid).unwrap_or(0);
+    if target <= 0 {
+        return true;
+    }
+    // SAFETY: signal 0 performs error checking only and does not deliver a signal.
+    unsafe {
+        extern "C" {
+            fn kill(pid: c_int, signal: c_int) -> c_int;
+        }
+        kill(target, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+    }
 }
 
 /// Ends this process. The Windows path has to ask the OS directly because a VM process
