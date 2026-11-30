@@ -88,12 +88,11 @@
   `start --disk X --instance-file Y` 把记录写在 `X.instance.json`，随后
   `health/ports/stop --instance-file Y` 一律报"找不到文件"（rc=4），紧接着的 `start` 又撞上 Busy。
   现在显式的实例路径被保留（`instance_explicit`），两种参数顺序都有单元测试覆盖。
-- **已知限制（本轮确认，未改设计）**：默认串口日志是 `<当前目录>/logs/serial.log`，**按目录而不是按工作盘命名**。
-  同一目录里跑多张盘时，它们共用一份日志：后开的 VM 会截断前一台的日志，若前一台还占着文件，
-  后开的会报 `file serial initialization failed for console log …`（现在这条错误会带上路径）。
-  要分别留日志就显式传 `--console-log <每个盘的目录>/serial.log`（所有验证脚本都这样用）。
-  更合适的默认值可能是 `<disk>.serial.log`（与 `.instance.json`/`.ports.json` 同族），但那会改变已有约定，
-  留给后续版本决定。
+- **默认串口日志改成按工作盘命名**（`<disk>.serial.log`，与 `.instance.json`/`.ports.json` 同族）：之前的默认值
+  `<当前目录>/logs/serial.log` 让同一目录里的多张盘共用一个文件，而 Windows 在刚停下的 VM 还没释放句柄时会拒绝
+  第二次 TRUNC 打开——矩阵里表现为一个**毫不相干的盘**报 `file serial initialization failed for console log
+  logs/serial.log`。`--console-log` 仍然优先，且两种参数顺序都有测试；显式路径所在目录不存在时依旧会自动创建。
+  这是行为变更：升级后请在工作盘旁边找日志（`docs/OPERATIONS.md` §1 与 §1.1 已更新）。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 

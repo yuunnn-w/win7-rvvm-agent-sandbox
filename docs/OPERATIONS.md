@@ -41,7 +41,7 @@ agent-vm.exe stop
 | 文件 | 位置 | 生命周期 |
 |---|---|---|
 | `agent-vm.ini` | exe 同目录 | 首次无参数运行时生成，之后是配置来源 |
-| `<disk>.instance.json` / `.ports.json` / `.start.log` | 工作盘旁边 | VM 运行期间；正常关机后清除（`.start.log` 只在启动失败时留下） |
+| `<disk>.instance.json` / `.ports.json` / `.start.log` / `.serial.log` | 工作盘旁边 | 前三个在正常关机后清除（`.start.log` 只在启动失败时留下）；`.serial.log` 是串口日志，保留供事后排查，用 `--console-log` 可以换位置 |
 | `<config 目录>/agent-vm.global.lock`、`<disk>.lock` | 配置目录 / 工作盘旁边 | 由 OS 管理的强制锁，进程结束时释放；不要手工删 |
 | `agent-vm-<版本>.fw.bin` | **exe 同目录**（不可写时退到系统临时目录） | 只在 VM 运行期间存在，机器释放时删除 |
 
@@ -158,7 +158,7 @@ python3 -m http.server 8831 --bind 127.0.0.1
 
 ## 6. 控制台
 
-`--console file` 把启动和代理诊断写入 `logs/serial.log`。`--console stdio` 用于前台安装和救援。`--console stdio` 只把串口**输出**接到当前终端（固件、内核、OpenRC 与来宾内核日志），用于前台安装和看启动现场；它不接收输入，因此不能用管道向来宾 shell 喂命令。需要来宾 shell 时用无参数启动或 `agent-vm.exe`（附加原生 SSH 控制台）。固件阶段的 U-Boot 提示符会消耗输入，所以别在启动早期向 stdio 写东西。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
+`--console file` 把启动和代理诊断写入**工作盘旁边**的 `<disk>.serial.log`（默认按盘命名，同一目录里的多张盘不会互相抢一个日志文件；显式 `--console-log` 优先）。`--console stdio` 用于前台安装和救援。`--console stdio` 只把串口**输出**接到当前终端（固件、内核、OpenRC 与来宾内核日志），用于前台安装和看启动现场；它不接收输入，因此不能用管道向来宾 shell 喂命令。需要来宾 shell 时用无参数启动或 `agent-vm.exe`（附加原生 SSH 控制台）。固件阶段的 U-Boot 提示符会消耗输入，所以别在启动早期向 stdio 写东西。`--console-log-limit-mib 0` 表示不限制日志大小，默认 16 MiB。
 
 ## 7. 磁盘
 
