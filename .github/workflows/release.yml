@@ -1,6 +1,12 @@
 name: release
 on:
   workflow_dispatch:
+    inputs:
+      prerelease:
+        description: 'Publish as a pre-release (default). Pass false to promote this tag to a formal release.'
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: write
@@ -79,10 +85,12 @@ jobs:
           EOF
           (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
       - if: steps.check.outputs.exists == 'false'
-        name: Publish tag and prerelease
+        name: Publish tag and release
         env:
           GH_TOKEN: ${{ github.token }}
+          # Empty string means a formal release; the workflow input decides which.
+          PRERELEASE_FLAG: ${{ inputs.prerelease && '--prerelease' || '' }}
         run: |
           gh release create "${{ steps.check.outputs.tag }}" \
             --target "$GITHUB_SHA" --title "${{ steps.check.outputs.tag }} — Engineering validation" \
-            --notes-file release/RELEASE_NOTES.md --prerelease release/*
+            --notes-file release/RELEASE_NOTES.md ${PRERELEASE_FLAG} release/*

@@ -4,6 +4,11 @@
 
 至少完成 core 与全特性测试、最终 bin 链接、真实 TCP/UDP 代理、PE 导入扫描和 Wine 启动/`--version`。真实 Win7 未通过时只能发布开发版或预发布。
 
+`release.yml` 默认发布 **pre-release**；把它升成正式 release 需要显式传 `-f prerelease=false`（输入参数会写进
+workflow 的运行记录，谁决定的可以追溯）。0.3.0 就是这样由用户决定升为正式 release 的：功能门禁全部在真实
+Windows + 真实 RVVM 来宾上跑过（含来宾 `reboot`），**但真实 Win7 SP1 的交互仍未验证**——发布说明里保留这句话，
+不要因为它不是 pre-release 就把它当成 Win7 支持承诺。
+
 预发布（0.3.0 就是这样）要求本地跑过真实 Windows 上的端到端矩阵：验证脚本放在宿主机的 `test/` 目录里（**不在仓库内**，因为里面是本机路径与镜像地址；入口是 `test/chain5.sh`，串行跑）
 （CLI 契约矩阵、创建→启动→端口发布→root SSH→预置工具链→来宾服务发布→优雅关机、
 交叉编译与 `win7-check` 审计、`discard`/`backup→restore`、连续 20 次启停）。
