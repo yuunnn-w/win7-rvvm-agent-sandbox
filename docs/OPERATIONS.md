@@ -172,7 +172,7 @@ cargo +nightly-2026-11-28 build --release \
   node_modules**，而是灌进 npm 的离线缓存。项目里这样用：
 
   ```sh
-  npm install --offline react@19.3.1 react-dom@19.3.1 vite@7.3.8 @vitejs/plugin-react@6.3.0 \
+  npm install --offline react@19.3.1 react-dom@19.3.1 vite@7.3.8 @vitejs/plugin-react@5.2.0 \
       tailwindcss@4.3.5 @tailwindcss/vite@4.3.5 zustand@5.1.0 axios@1.21.1 zod@4.6.7 vitest@5.1.2
   ```
 

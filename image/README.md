@@ -2,14 +2,24 @@
 
 来宾镜像面向**完全断网**的部署机：开发工具链和依赖在构建期一次装全，运行期不做任何网络安装或更新。
 
-1. 校验清单可解析（改 `agent-dev-packages.txt` 后必做，Alpine 的 clang/LLVM/PHP/Java 包名带版本号）：
+1. 校验清单可解析（改任何一份清单后必做，Alpine 的 clang/LLVM/PHP/Java 包名带版本号，
+   npm 的每一项都钉死版本）：
 
    ```sh
    python3 image/check-packages.py
    ```
 
+   它解析 `agent-dev-packages.txt`（Alpine riscv64 索引）与两份 npm 清单
+   （`agent-npm-packages.txt` 全局 CLI、`agent-npm-offline.txt` 前端库缓存，按
+   `name@version` 的 tarball URL 逐个确认存在）。
+
 2. 用 `scripts/build-kernel.sh` 得到内核 `Image`。
 3. 在可联网的 riscv64 构建来宾中运行 `provision-agent-dev.sh`，它会按 `agent-dev-packages.txt` 从 `AGENT_APK_REPOSITORY` 指向的受控快照安装，并把实际完整版本写入 `/etc/agent-packages.txt`。
+   同一个脚本接着装 Node 的两层：按 `agent-npm-packages.txt` 用镜像自带的 npm 装全局 CLI（前缀 `/usr/local`），
+   按 `agent-npm-offline.txt` 把前端库连同依赖灌进 npm 的离线缓存（装在 `/tmp` 的一次性项目里，装完即删，
+   留下的是内容寻址缓存）。两份实际版本记到 `/etc/agent-npm-packages.txt` 与 `/etc/agent-npm-offline.txt`。
+   清单是唯一真相：这一层每次都先撤销上一轮的全局包再装，重复执行结果一致。
+   `AGENT_NPM_SKIP=1` 跳过整层，`AGENT_NPM_REGISTRY` 换镜像（换了就要两边一致，否则运行期 `--offline` 会 ENOTCACHED）。
 4. （做 Windows 交叉编译时）在联网构建机上运行 `image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw"`，
    它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（默认只有 x86-64；
    `MINGW_I686=1` 才加 32 位。`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 none，
@@ -38,12 +48,22 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 
 ## 预置规模
 
-清单 244 条（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败）。
-实测规模（同一构建流水线的当前值，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **1325 个包 / 5103.7 MiB**；
-provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库后 rootfs 为 **11 GB、111,798 个文件**
-（其中 `/opt/agent-apk-cache` 1.9 GB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、x86_64 glibc sysroot 68 MB、
-x86_64 musl sysroot 48 MB、预置 Rust（stable + 钉住的 nightly，含 `rust-src` 与目标 std）2.0 GB。
-最终 16 GiB 模板文件实际占用 **11 GB**（raw 稀疏文件，只按写入量占盘）。清单覆盖 C/C++/Fortran、Rust、Go、Python、Node、Ruby、PHP、Java 21 + Maven + Gradle、Lua/Tcl/Perl/Pike，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2——服务只安装不 `enable`，开机不启动，不增加常驻进程。
+清单 **405 条**（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败），
+外加 **9 条 npm 全局 CLI** 与 **53 条 npm 前端库**。
+实测规模（0.4.0 那条构建流水线，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **2009 个包 / 6125.3 MiB**；
+provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库与 npm 离线缓存后 rootfs 约 **13 GB**
+（其中 `/opt/agent-apk-cache` 2.2 GB、`/root/.npm` 511 MB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、
+x86_64 glibc sysroot 68 MB、x86_64 musl sysroot 48 MB、预置 Rust（stable + 钉住的 nightly，含 `rust-src` 与目标 std）2.0 GB。
+最终 **24 GiB** 模板文件实际占用 **12.49 GiB** 文件系统已用（raw 稀疏文件，只按写入量占盘；16 GiB 已经装不下，见 `docs/adr/0006`）。
+清单覆盖 C/C++/Fortran、Rust（含 cargo-audit/deny/edit/nextest、cbindgen、just、hyperfine、mdbook、taplo、watchexec）、
+Go（含 gopls/delve/golangci-lint/staticcheck/go-task/gotestsum/gojq）、
+Python（科学栈 scipy/matplotlib/sklearn/statsmodels/sympy/networkx/opencv/pillow/pyarrow/h5py/dask/nltk/shapely、
+Web 与 DB 栈 django/fastapi/uvicorn/sqlalchemy/psycopg/redis/celery/httpx/pydantic/boto3、
+开发工具 mypy/black/isort/flake8/pylint/pytest 插件/hypothesis/tox/ipython、文档 sphinx/mkdocs、打包 poetry/twine/flit）、
+Node（npm/typescript 7/pnpm/yarn/esbuild + 全局 CLI 与可离线安装的前端库）、Ruby（bundler/rspec/nokogiri/pg/sqlite3）、
+PHP 8.4 扩展与 phpunit、Lua（luarocks + 常用模块）、Perl（DBI/JSON/LWP/Mojolicious/YAML）、Tcl/Pike、
+Java 21 + Maven + Gradle、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2
+——服务只安装不 `enable`，开机不启动，不增加常驻进程。
 
 生态兼容层同样预置：`gcompat`（glibc 预编译二进制）、`podman` 全家桶（可离线 `podman load`）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu`（跨架构模拟）。rootless 容器所需的 `subuid`/`subgid` 由 provision 写入 `agent` 账户。
 

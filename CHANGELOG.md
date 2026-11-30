@@ -1,5 +1,51 @@
 # 变更记录
 
+## 0.4.0 — 2026-11-30
+
+延续同一目标：这台机器要更像一台真的 Linux 开发主机。这一轮全部改在镜像里，**不增加任何常驻进程**，
+并且把默认工作盘从 16 GiB 提到 24 GiB（`docs/adr/0006`）。
+
+- **各语言生态一次装全**：`image/agent-dev-packages.txt` 248 → **405 条**，解析后从 1340 个包到
+  **2009 个包**（`apk add` 报 `6125.3 MiB in 2009 packages`）。新增覆盖面：
+  Python 的科学/数据栈（scipy、matplotlib、scikit-learn、statsmodels、sympy、networkx、opencv、
+  pillow、pyarrow、h5py、dask、nltk、shapely、seaborn）、Web 与数据库栈（django、fastapi+uvicorn+gunicorn、
+  sqlalchemy+alembic、psycopg、pymysql、redis、celery、httpx、aiohttp、websockets、pydantic、boto3、
+  paramiko、cryptography、lxml、beautifulsoup4、openpyxl…）、notebook 的程序化层（nbformat/nbclient/
+  jupyter_client）、打包与发布（poetry、twine、flit、installer）、开发工具（mypy、black、isort、flake8、
+  pylint、ruff、coverage、pytest 插件、hypothesis、tox、ipython、sphinx、mkdocs）；
+  Rust 的 cargo 子命令与工具（cargo-audit/deny/edit/nextest、cbindgen、just、hyperfine、mdbook、taplo、
+  watchexec、gitui、delta）；Go 的（golangci-lint、staticcheck、go-task、gotestsum、gojq）；
+  Ruby（bundler、rspec、nokogiri、pg、sqlite3、active_support…）、PHP 扩展与 phpunit、
+  Lua（luarocks + cjson/lpeg/posix/lsqlite3/busted）、Perl（DBI/JSON/LWP/Mojolicious/YAML/Test::More）；
+  跨语言工具（`gh`、pre-commit、shfmt、yamllint、check-jsonschema、datamash、exiftool、
+  include-what-you-use、gcovr、lcov、uncrustify、astyle、cmake-extras、sqlite-analyzer）。
+- **Node 前端栈分两层**（Alpine 不打包这些）：`image/agent-npm-packages.txt` 的 9 个全局 CLI 装到
+  `/usr/local`（eslint 10.16.0、prettier 3.10.1、**typescript 7.0.2**、vite 7.3.8、tsx、nodemon、c8、
+  npm-check-updates、http-server），`image/agent-npm-offline.txt` 的 53 个前端库（react/react-dom 19.3.1、
+  vue 3.5.46、svelte、solid-js、preact、vite 及插件、tailwind 4、zustand、jotai、pinia、redux-toolkit、
+  tanstack-query、axios、zod、date-fns、vitest、testing-library、jsdom、happy-dom、mui、antd、
+  element-plus、framer-motion、react-hook-form…）连同依赖灌进 **npm 的离线缓存**（实测 511 MB），
+  来宾里 `npm install --offline <name>@<version>` 能装出自己的 `node_modules`。实际版本写进
+  `/etc/agent-npm-packages.txt` 与 `/etc/agent-npm-offline.txt`。
+- **`typescript` 从 apk 清单移到 npm**：apk 的是 5.9.2，npm 上 7.0.2（原生移植版，`tsc --version` 实测
+  7.0.2）。同时把 `ts-node` 换成 `tsx`（TS 7 下实测可用）。
+- **默认工作盘 16 → 24 GiB**（内置默认、生成的 `agent-vm.ini`、`image/build-template.sh` 三处一致）：
+  新模板实测 `guest_fs_used_bytes` = **12.49 GiB**，工作盘首次启动再加 2 GiB swapfile → 已用 14.49 GiB，
+  120% 门禁要求 **17.39 GiB > 16 GiB**，也就是 16 GiB 下这张镜像开不起来。逻辑容量不预占实际磁盘
+  （raw 稀疏文件），所以代价只是数字。理由与被否决的方案见 `docs/adr/0006`，0003 标为被取代。
+  **升级注意**：旧 `agent-vm.ini` 里的 `disk_size_gib = 16` 配新模板会被拒绝（并清理半成品盘），
+  删掉 ini 重新生成或把它改成 24 即可，见 `docs/TROUBLESHOOTING.md`。
+- **门禁扩展**：`image/check-packages.py` 现在解析三份清单（apk 索引 + 两份 npm 清单按
+  `name@version` 的 tarball URL 逐个 HEAD，带重试），并修正 scoped 包名的切分。
+  `docs/adr/0002` 更正一条：`yq` 其实有（`yq-go`），本轮已装；同时记下 `vite` 8 / `next` / `electron`
+  在 riscv64 上没有原生绑定的实测边界（前端栈因此钉在 vite 7 + plugin-react 5.2.0）。
+- **新验证**：`test/ecology-check.sh` + `test/ecology-guest.sh` 在真实来宾里逐项跑：Python 导入与出图、
+  poetry/mypy/black/sphinx 真运行、离线 venv、Node 全局 CLI 真用（eslint/prettier/vite build）、
+  **离线装出一个 React+TS+Tailwind 项目并 `vite build` + `tsc --noEmit` + `vitest run`**、
+  cargo 工具与离线 `cargo build`/`nextest`、Go 的 `golangci-lint`/`gotestsum`、Ruby/PHP/Lua/Perl 的
+  require 与测试框架、Java 编译运行、C/C++23/Fortran 与 CMake/meson 真构建、两条交叉链、
+  数据服务与容器二进制。
+
 ## 0.3.1 — 2026-11-30
 
 目标是同一件事：让这台虚拟机更像一台普通 Linux 主机。全部改动都不增加常驻进程。

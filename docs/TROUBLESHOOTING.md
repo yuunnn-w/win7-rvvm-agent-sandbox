@@ -40,6 +40,13 @@
 
 启动或扩容报 `configured disk size ... is too small` 时，先运行 `inspect --disk FILE`，比较当前 raw 长度、`guest_fs_total_bytes`、`guest_fs_used_bytes` 和 `guest_minimum_120_percent_bytes`。提高配置 `disk_size_gib` 或显式传更大的 `--disk-size-gib`。程序不会自动缩小、截断或重格式化磁盘。若错误来自非默认分区，解析器会读取 MBR/GPT 实际偏移；不支持的非 ext4 文件系统只能按 raw 长度检查，必要时在来宾中确认容量。
 
+**换到 0.4.0 的模板时最常见的一条**：0.3.1 及之前生成的 `agent-vm.ini` 里写着 `disk_size_gib = 16`，
+而 0.4.0 的模板 raw 是 24 GiB（预置内容到 12.49 GiB，加上首启的 2 GiB swapfile 后 120% 门禁需要
+17.39 GiB，16 GiB 已经放不下，见 `docs/adr/0006`）。这时 `create` 会拒绝并**删掉刚复制出来的半成品盘**
+（错误里带 `new work disk was rejected; removed incomplete disk`），不会留下坏盘。处理办法是把 ini 里的
+`disk_size_gib` 改成 24，或者删掉 `agent-vm.ini` 让新版 exe 重新生成一份；已有的 16 GiB 工作盘仍然可以
+继续用，需要变大就 `agent-vm run --disk-size-gib 24`（只扩不缩，来宾内 `agent-growdisk` 消费）。
+
 ## 端口一直是 host-port-conflict-retrying
 
 发布要求宿主侧同名端口可用。`ports` 显示 `host-port-conflict-retrying` 说明来宾在服务正常、只是宿主端口被占：用 `ss -ltnp`（Linux）或 `netstat -ano`（Windows）看谁占着，腾出来后会自动接上，不需要重启 VM。
