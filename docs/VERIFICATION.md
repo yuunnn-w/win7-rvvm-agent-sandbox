@@ -30,9 +30,17 @@
 
 ### Win7 PE（交付物）
 
-最终验收用的 `agent-vm.exe` 5,539,328 字节，SHA-256 `789eebf348b577c19d6a48915fc4ed5659205ea0f1d8a334bed32adef8591511`（HEAD `56a4bb6`）；PE32+，subsystem=console，`MajorOSystemVersion 6.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`；禁用 API（`WaitOnAddress`、`WakeByAddress*`、`ProcessPrng`、`GetSystemTimePreciseAsFileTime`、`GetTempPath2W`、`SetProcessDpiAwarenessContext`、`CreatePseudoConsole`、`SetThreadDescription`）命中 0。CI 的 `win7-pe` 作业与 Wine win7 冒烟门禁同样通过。
+本轮最终验证用的 `agent-vm.exe` 5,539,328 字节，SHA-256 `a1df764372ffda274c817b8a40a4d6fa94b3d4dcd541bceda838152fd1f9b7ae`
+（HEAD `83ea6c6`，包含本节所有修复）。它导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`；
+禁用 API（`WaitOnAddress`、`WakeByAddress*`、`ProcessPrng`、`GetSystemTimePreciseAsFileTime`、`GetTempPath2W`、
+`SetProcessDpiAwarenessContext`、`CreatePseudoConsole`、`SetThreadDescription`）命中 0。CI 的 `win7-pe` 作业与
+Wine win7 冒烟门禁同样通过。
 
-同一份源码在相邻两个提交上构建出的 PE 字节完全相同（上一轮是 `c075f625…`，本轮换成 `60588a5e…` 后也再次逐字节一致），这是构建可复现的正面证据；跨机器（CI 与本地）不承诺字节一致，见"尚未验证"。
+同一轮里先后构建过 `789eebf3…`（HEAD `56a4bb6`，用于交叉编译、稳定性与空间回收三个阶段）与
+`65663d62…`（HEAD `73c9a27`，用于端到端复跑），差异仅是本文所列的宿主侧修复；镜像没有变化
+（模板始终是 `bdf031f4…`）。相邻两次源码相同或仅文档/来宾脚本不同时，构建出的 PE 字节一致
+（`c075f625…` 与 `60588a5e…` 各自都被复现过），这是构建可复现的正面证据；跨机器（CI 与本地）
+不承诺字节一致，见 `docs/SUPPLY_CHAIN.md` 的"可复现性"。
 
 ### Windows 端到端（最终交付物：模板 `bdf031f4…` + PE `789eebf3…`）
 
