@@ -79,6 +79,10 @@ python3 image/check-packages.py
 `tests/test_guest.py` 里 poweroff 的断言针对"效果"（桩命令是否被执行），不针对"应答"——真实缺陷正是
 应答 `{"ok":true}` 而什么都没发生。
 
+`check-core.sh` 只编 no-default-features，**不能证明 `--all-features` 能编译**：`src/engine/` 的代码在特性后面
+（本轮就是在完整构建里才发现 `backend()` 收 `&str` 的类型错误）。改过 `engine`/`csrc`/`platform::windows`
+之后必须跑一次带 `rvvm` 的构建，CI 的 `win7-pe` 作业也会做。
+
 完整 RVVM 需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`：
 
 ```sh

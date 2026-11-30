@@ -72,6 +72,12 @@
 - **一次假的"reboot 通过"被澄清**：早前某条 stability 日志写着 `reboot: 7s boot_id A -> B`，看起来复位成功——
   7 秒不够走完一次关机加引导，那是**另一条并发链的 VM** 占着宿主 22 端口在应答。这也说明为什么阶段脚本
   现在会先确认 `ports` 里 22 真的 `published` 再连 SSH。
+- **不带 `--console-log` 的 `start` 在空目录里就能用**：默认串口日志是 `logs/serial.log`，而新工作目录里没有
+  `logs/`，shim 打不开文件，用户只看到 `agent-vm[Backend]: file serial initialization failed`
+  （`start` 报 rc=7），既没说路径也没说原因——CLI 矩阵正好踩到。现在 `RunConfig::prepare_console_log` 会在
+  使用文件控制台模式时创建父目录，后端错误也会带上具体路径，并补了单元测试（嵌套目录被创建、日志文件本身
+  不动、stdio 模式不创建）。顺带暴露：`check-core.sh` 只编 no-default-features，`engine` 里的类型错误要等到
+  完整构建才发现——`backend()` 收 `&str`，`format!` 的结果要取引用。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 
