@@ -311,7 +311,7 @@ fn start_command(cursor: &mut Cursor) -> Result<i32> {
     }
     config.console = ConsoleMode::File;
     let arguments = run_arguments(&config);
-    let pid = instance::start_background(arguments, &config.instance_file)?;
+    let pid = instance::start_background(arguments, &config.instance_file, &config.disk, config.ephemeral)?;
     println!(
         "started=true\npid={}\ndisk={}\ninstance={}",
         pid,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-use crate::config::sibling_with_suffix;
+use crate::config::{ephemeral_path, sibling_with_suffix};
 use crate::error::{Error, ErrorCode, Result};
 use crate::json::Json;
 use std::ffi::OsString;
@@ -157,7 +157,12 @@ pub fn ports_path(path: &Path) -> PathBuf {
     sibling_with_suffix(path, ".ports.json")
 }
 
-pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> Result<u32> {
+pub fn start_background(
+    run_arguments: Vec<OsString>,
+    instance_file: &Path,
+    disk: &Path,
+    ephemeral: bool,
+) -> Result<u32> {
     let executable =
         std::env::current_exe().map_err(|error| Error::io("locate agent-vm executable", error))?;
     // The child's diagnostics are the only way a refused start can be explained: an
@@ -183,7 +188,14 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
         .spawn()
         .map_err(|error| Error::io("start background VM", error))?;
     let pid = child.id();
-    let deadline = Instant::now() + Duration::from_secs(120);
+    // The child prepares the work disk before the guest can answer: `--ephemeral` clones the whole
+    // disk, and the first run of a new disk clones the template. Measured on a real host, cloning
+    // 16 GiB took just over two minutes, which on its own used up a 120-second boot budget and
+    // made a perfectly healthy VM look like a timeout. A start that has to prepare a disk therefore
+    // gets a longer clock; an ordinary start of an existing disk keeps the short one so a broken VM
+    // is still reported quickly.
+    let budget = if ephemeral || !disk.exists() { 600 } else { 120 };
+    let deadline = Instant::now() + Duration::from_secs(budget);
     loop {
         if let Ok(instance) = read(instance_file) {
             if instance.pid == pid && crate::control::health(instance.control_port).is_ok() {
@@ -213,16 +225,31 @@ pub fn start_background(run_arguments: Vec<OsString>, instance_file: &Path) -> R
             // so terminate the process that was started and drop its records.
             let _ = child.kill();
             let _ = child.wait();
+            if ephemeral {
+                // The child would have deleted its own copy on a normal exit; a killed process runs
+                // no cleanup, and an orphaned 16 GiB clone next to the work disk is worse than a
+                // slow start.
+                remove_ephemeral(disk, pid);
+            }
             let _ = std::fs::remove_file(instance_file);
             let _ = std::fs::remove_file(ports_path(instance_file));
             let _ = std::fs::remove_file(&start_log);
             return Err(Error::new(
                 ErrorCode::Timeout,
-                "background VM did not report a live control channel in time; it was stopped",
+                format!(
+                    "background VM did not report a live control channel in {budget} seconds; it was stopped"
+                ),
             ));
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Delete the disk copy and lock an `--ephemeral` child left behind when it was killed.
+fn remove_ephemeral(disk: &Path, pid: u32) {
+    let path = ephemeral_path(disk, pid);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(crate::platform::lock_path(&path));
 }
 
 /// What an exit code from the child means, matching `docs/OPERATIONS.md`.
@@ -243,7 +270,8 @@ fn last_line(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{disk_path, explain_exit, ports_path};
+    use super::{disk_path, explain_exit, ports_path, remove_ephemeral};
+    use crate::config::ephemeral_path;
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -269,5 +297,26 @@ mod tests {
         for code in [2, 3, 4, 5, 6, 7, 8, 9, 10] {
             assert_ne!(explain_exit(code), "unexpected exit status");
         }
+    }
+
+    #[test]
+    fn a_killed_ephemeral_child_leaves_no_copy_or_lock_behind() {
+        let directory = std::env::temp_dir().join(format!("agent-vm-eph-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let disk = directory.join("w.img");
+        std::fs::write(&disk, b"work disk").unwrap();
+        // What the child of `start --ephemeral` creates, spelled the same way the child spells it.
+        let copy = ephemeral_path(&disk, 4242);
+        std::fs::write(&copy, b"temporary copy").unwrap();
+        let lock = crate::platform::lock_path(&copy);
+        std::fs::write(&lock, b"").unwrap();
+
+        remove_ephemeral(&disk, 4242);
+
+        assert!(!copy.exists(), "the 16 GiB clone must not outlive the child");
+        assert!(!lock.exists());
+        assert!(disk.exists(), "the requested work disk is never touched");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

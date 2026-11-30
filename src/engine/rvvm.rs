@@ -266,7 +266,7 @@ pub fn run(config: &RunConfig) -> Result<RunReport> {
     STOP_MONITOR.store(false, Ordering::Release);
 
     let actual_disk = if config.ephemeral {
-        unique_ephemeral(&config.disk)
+        crate::config::ephemeral_path(&config.disk, std::process::id())
     } else {
         config.disk.clone()
     };
@@ -436,12 +436,6 @@ fn reserve_control_port() -> Result<u16> {
 
 fn backend(message: &str) -> Error {
     Error::new(ErrorCode::Backend, message)
-}
-
-fn unique_ephemeral(path: &Path) -> PathBuf {
-    let mut value = path.as_os_str().to_os_string();
-    value.push(format!(".ephemeral-{}", std::process::id()));
-    PathBuf::from(value)
 }
 
 /// Materialize the embedded firmware image at a path, because a reset re-loads it from there.

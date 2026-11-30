@@ -183,6 +183,15 @@ pub fn sibling_with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(value)
 }
 
+/// The name an `--ephemeral` run of `disk` is given, keyed by the process id that owns it.
+///
+/// Both sides of a background start need the same spelling: the child creates the copy, and the
+/// parent must be able to remove it after killing a child that never became healthy — a terminated
+/// process does not run its own cleanup.
+pub fn ephemeral_path(disk: &Path, pid: u32) -> PathBuf {
+    sibling_with_suffix(disk, &format!(".ephemeral-{pid}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
