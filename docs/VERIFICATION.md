@@ -297,8 +297,15 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 
 结论：**`reboot` 是已知缺陷，本轮没有修好**。当前可用路径是 `stop` 然后 `start`（实测都正常，见上）。
 `AGENTS.md` 原则 13、`README.md`、`docs/OPERATIONS.md` 里"reboot 原生复位并自动重连"的说法已按实测更正。
-留给下一轮的排查入口：在 shim 里给自定义设备补 `reset` 处理并检查二次复位；或在宿主侧把
-"事件循环返回但机器仍在 powered"识别为复位，重新进入事件循环而不是结束进程。
+留给下一轮的排查入口（本轮查到的事实，避免下次从零开始）：
+- 上游自己的 CLI 也没有"复位后重新进入事件循环"的处理：`src/main.c` 里就是 `rvvm_start_machine()` →
+  `rvvm_run_eventloop()`（注释 "Returns on machine pause"）→ `rvvm_free_machine()`。所以不能指望上游已经解决。
+- `rvvm.h` 对 `rvvm_reset_machine(machine, true)` 的说明是 "Reset the machine (Continues running if it was
+  powered)"，而实测复位后 harts 没有被重新跑起来（宿主仍卡在 `eventloop.join()` 里，进程活着但来宾不再前进）。
+  可执行的下一步：宿主侧监视机器状态——当 `rvvm_machine_running() == false` 而 `rvvm_machine_powered() == true`
+  时再调用一次 `rvvm_start_machine()`，即"复位后显式重启机器"。这只需要改 `src/engine/rvvm.rs` 的监视线程，
+  不动镜像；改完要重跑 `final-check` 与 `stability`（启停序列受影响）。
+- 另一个方向（不动代码）：把来宾的复位手段换成 `stop` + `start`，并在 `guest/` 里不做任何事——目前文档就是这么建议的。
 这种异常停止之后的恢复能力是另一件事：stale 记录会被下一次 `start` 回收、ext4 走 journal recovery、
 已 sync 的数据仍在——这部分在"跨重启的 backup→restore→能开机"与连续启停里被覆盖（见下节的实测数字），
 针对复位崩溃的专门恢复实验因为旧工作目录被无法结束的进程占住而没有单独重跑，记在"尚未验证"里。
