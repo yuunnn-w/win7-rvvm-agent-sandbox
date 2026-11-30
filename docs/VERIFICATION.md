@@ -275,41 +275,37 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 要么带 `--instance-file`（或 `--instance`），要么走 `agent-vm.ini`——不带参数时它们按设计从 ini 里找
 当前 disk。矩阵脚本一开始漏了这点，已按文档写法补上。
 
-### 未通过：来宾发起的 `reboot` 不会二次引导
+### 已实现并实测通过：来宾 `reboot`
 
-单独一轮（无并发、干净工作盘 `work-reboot`，PE `789eebf3…` + 模板 `bdf031f4…`）：
+先前记为"未通过"的那项已经修好。根因不在复位信号，而在**固件的加载方式**：
+`rvvm_reset_machine(m,true)` 只是把 `power_state` 设成 `RVVM_POWER_RESET` 并唤醒事件循环，真正的处理在
+`rvvm_eventloop_tick` 的 else 分支——pause harts → `rvvm_reset_machine_state()`（重置设备、
+**从 `machine->fw_file` 重新载入固件**、重置 CPU 状态并跳到 RESET_PC、再 spawn harts）。
+我们此前是把内嵌固件字节一次性 `rvvm_write_ram` 进去，`fw_file` 为空，于是复位等于
+在第一次引导写脏的内存上重跑固件：harts 确实在跑，但一行输出都没有，宿主也毫无异常
+（这正是当时"进程活着、锁还占着、来宾不再前进"的原因）。修法是把内嵌镜像实体化成文件并走
+`rvvm_load_firmware`（exe 同目录，不可写则系统临时目录；两处都不行就退回旧的一次性 RAM 拷贝并打印说明），
+首次加载与之后每次复位走同一条路径，机器释放时删除该文件（`127932e`、`562d0f4`）。
 
-- 来宾里 `/sbin/reboot` 之后，串口依次是 `Sent SIGKILL to all processes` → `Requesting system reboot`
-  → `r8169 eth0: Link is Down` → **`reboot: Restarting system`，然后没有任何第二次引导**（整份串口日志里
-  `Linux version` 只出现一次，日志文件之后再没有增长）。
-- **宿主的 VM 进程并没有退出，而是留在那里占着锁**：实例记录里的 pid 对应的 `agent-vm-new.exe` 进程仍然活着
-  （工作集 163 MB，创建时间与那次 `start` 一致），实例记录和磁盘锁都在。于是
-  `health`/`stop` 变成 `instance … is stale or still booting; no live private control channel`（rc=7），
-  下一次 `start` 报 Busy(退出码 5)，`rm` 那张工作盘报 sharing violation（os error 32）。
-- 也就是说：复位让**来宾不再前进**，而宿主没有任何"重新进入事件循环"或"检测到复位后重启机器"的逻辑；
-  唯一能让它结束的办法是强杀进程——而强杀又会落到上一节那个"结束不掉"的问题里。两个缺陷叠加起来，
-  `reboot` 目前是不可用的路径。
-- 上游钉住的 RVVM 源码里，syscon 的 `SYSCON_RESET` 走 `rvvm_reset_machine(machine, true)`，头文件写
-  "Reset the machine (Continues running if it was powered)"，同时 `rvvm_run_eventloop()` 的说明是
-  "returns when any machine is paused or powered off"——也就是说复位很可能让事件循环返回，
-  而我们的宿主没有"复位后重新进入事件循环"的逻辑。这次连返回路径都没走到，所以更可能是复位路径里
-  某个设备（我们的 NVMe/私有控制字符设备）在第二次 reset 时崩了。
+**Linux 宿主（WSL）上的第一次证据**（`--console stdio`，在串口里发 `reboot`）：
+`boots=2 uboot=2 opensbi=2` —— 复位点 `[   91.915329] reboot: Restarting system`，
+随后**第二次** OpenSBI、第二次 `U-Boot 2025.01`、第二次 `Linux version 6.18.65` 全部出现。
 
-结论：**`reboot` 是已知缺陷，本轮没有修好**。当前可用路径是 `stop` 然后 `start`（实测都正常，见上）。
-`AGENTS.md` 原则 13、`README.md`、`docs/OPERATIONS.md` 里"reboot 原生复位并自动重连"的说法已按实测更正。
-留给下一轮的排查入口（本轮查到的事实，避免下次从零开始）：
-- 上游自己的 CLI 也没有"复位后重新进入事件循环"的处理：`src/main.c` 里就是 `rvvm_start_machine()` →
-  `rvvm_run_eventloop()`（注释 "Returns on machine pause"）→ `rvvm_free_machine()`。所以不能指望上游已经解决。
-- `rvvm.h` 对 `rvvm_reset_machine(machine, true)` 的说明是 "Reset the machine (Continues running if it was
-  powered)"，而实测复位后 harts 没有被重新跑起来（宿主仍卡在 `eventloop.join()` 里，进程活着但来宾不再前进）。
-  可执行的下一步：宿主侧监视机器状态——当 `rvvm_machine_running() == false` 而 `rvvm_machine_powered() == true`
-  时再调用一次 `rvvm_start_machine()`，即"复位后显式重启机器"。这只需要改 `src/engine/rvvm.rs` 的监视线程，
-  不动镜像；改完要重跑 `final-check` 与 `stability`（启停序列受影响）。
-- 另一个方向（不动代码）：把来宾的复位手段换成 `stop` + `start`，并在 `guest/` 里不做任何事——目前文档就是这么建议的。
-这种异常停止之后的恢复能力是另一件事：stale 记录会被下一次 `start` 回收、ext4 走 journal recovery、
-已 sync 的数据仍在——这部分在"跨重启的 backup→restore→能开机"与连续启停里被覆盖（见下节的实测数字），
-针对复位崩溃的专门恢复实验因为旧工作目录被无法结束的进程占住而没有单独重跑，记在"尚未验证"里。
+**Windows 宿主上的正式验证**（PE `2fc1bc86…` + 模板 `bdf031f4…`，`test/reboot-check.sh`，输出 `out-reboot.log`）：
 
+| 检查 | 实测 |
+|---|---|
+| 第一次引导 | `boots=1`，`boot_id=701302a1-592d-4d70-b414-d91f41f01a5a`，VM pid=27664 |
+| 来宾执行 `/sbin/reboot` | **28 秒**后 SSH 重新可用，`boot_id` 变成 `116094d1-3886-43fd-baf1-5847a4d3e832` |
+| 二次引导 | 串口里 `Linux version` 出现 **2 次**，第二条横幅带 `[    0.000000]` 起点 |
+| VM 进程与锁 | 全程不变（同一 pid，工作集 368 MB），实例记录与磁盘锁都在 |
+| `health` | 返回**新的** `boot_id`、`image_release=alpine-3.24.4`、`disk_free_bytes=6,061,391,872` |
+| 二次引导里继续干活 | `rebooted-ok kernel=6.18.65 uptime=18.86`（同一命令里的 gcc 编译那步因脚本自身的引号问题失败，不是产品问题；来宾编译由交叉编译阶段覆盖） |
+| 复位之后仍能优雅关机 | `stop` → `stopped=true`，**rc=0**；按工作集统计残留 VM 进程 = 0 |
+
+`stability-check.sh` 的 `REBOOT=1` 分支从此可用（本轮的 stability 就是带着它跑的），
+`README.md`、`AGENTS.md` 原则 13、`docs/OPERATIONS.md`、`docs/ARCHITECTURE.md` 与 `CHANGELOG.md`
+也已改回"支持"并写清依赖条件（需要能写出运行期固件镜像文件，见 `docs/OPERATIONS.md` §1.1）。
 
 ### 已定位：早前那些"偶发失败"和一次假的"reboot 成功"都来自并发
 
@@ -380,7 +376,7 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 - 容量检查按真实 MBR/GPT 分区偏移和真实 mkfs.ext4 超级块核对；已用空间 120% 与失败清理有回归。
 - 全局单实例锁拒绝重复 VM，释放后可重新获取；UDP 客户端映射主动关闭和空闲回收。
 - 固定 LLVM-MinGW 下完整 Win7 PE 构建通过，约 5.3 MiB；只导入 Win7 系统 DLL，未命中禁止的 Win8+ API。
-- RVVM 源码审查曾得出的"reboot 在同一机器 reset，poweroff 才停止事件循环"这条**已被实测推翻**（见"未通过：来宾发起的 `reboot`…"）：上游确实把两者都交给 `rvvm_reset_machine()`，但在我们的设备配置下来宾 `reboot` 会让宿主进程结束。这条不再算"已通过"。
+- 来宾 `reboot` 的复位路径已实测通过（见"已实现并实测通过：来宾 `reboot`"）。需要说明的是：早先那次"源码审查认为上游会自己复位并继续跑"的结论本身没错，错在我们没有给 librvvm 可重载的固件文件（`machine->fw_file` 为空），所以复位在脏内存上重跑。现在两者都对上了。
 - 原生 TCP/UDP 数据面：宿主发布器、私有控制通道、来宾代理、实际 echo 客户端往返。
 - 来宾 loopback 服务发现和隧道。
 - 宿主端口冲突：停止对应来宾测试服务，控制代理继续运行，冲突记录可供查询。
@@ -400,9 +396,9 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 - **真实 Win7 SP1 上的任何交互**：这台开发机是 Windows 10/11 + WSL2。双击控制台、任务管理器强杀后的恢复、
   关机耗时、驱动与 JIT 内存表现都只在 Win10/11 上验过；PE 的子系统版本与导入表是按 Win7 约束钉住的，
   但这不等于真机验收。
-- **来宾 `reboot`**：已确认是缺陷（见上），未修。针对它崩溃后的"stale 记录回收 + ext4 journal recovery +
-  已 sync 数据仍在"的专门实验没有单独跑（旧工作目录被 Windows 无法结束的进程占住）；等价的恢复路径由
-  `backup→verify→restore→能开机` 与连续启停覆盖。
+- 来宾 `reboot` 的**控制台侧**行为：后台服务与锁在复位后保持不变已经实测，但"双击 exe 打开的控制台在复位后
+  自动重连"这条仍然只在早期版本上做过、本轮没有在真实 Windows 桌面上复测；异常停机（强杀）后的
+  stale 记录回收也没有单独做实验，只由 `backup→restore→能开机` 与连续启停间接覆盖。
 - **长时间运行与多实例并发压力**：连续启停做了 20 轮，跨小时/跨天的运行、多张工作盘并行没有测。
 - **UDP 客户端被误识别为服务**的歧义只由集成测试覆盖，没有 Windows 侧的真实场景验证。
 - **Rust → Win7 tier-3 目标在来宾内的构建耗时**：路线本身可用（预置 nightly + `rust-src` + `-Z build-std`），
