@@ -172,7 +172,11 @@ agent-vm.exe restore --disk agent-work.img --backup backups\backup-....img
 agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 ```
 
-先正常停止 VM 再操作。恢复保留 `pre-restore`，重置保留 `pre-reset`。`--ephemeral` 创建临时副本并在退出删除。
+先正常停止 VM 再操作。恢复保留 `pre-restore`，重置保留 `pre-reset`。`--ephemeral` 创建临时副本
+（`<disk>.ephemeral-<pid>`）并在退出时删除；副本是把整张盘克隆出来得到的，所以**启动之前的准备时间和工作盘
+的实际占用成正比**（实测 16 GiB 盘约 2 分钟，这期间来宾还没开始引导）。`start` 的验证预算因此分两种：需要现场
+准备盘的启动给 600 秒，已有工作盘的普通启动给 120 秒（后者保持短，坏掉的 VM 要尽快报出来）。超时路径会结束
+那个子进程，并把它留下的临时副本和锁一起删掉——被强制结束的进程不会自己做清理。
 
 工作盘是稀疏文件：来宾里删除文件默认**不会**缩小宿主上的文件。模板把根文件系统挂载成
 带 `discard`（内核命令行 `rootflags=discard`，`/etc/fstab` 同步），删除会即时把空洞归还

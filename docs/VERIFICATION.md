@@ -359,6 +359,32 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 这条探测在矩阵之前就跑通了，说明剩下的不确定性不是"锁语义"或"我们的句柄"，而是**在高 I/O 压力后
 Windows 何时把那个文件交出来**。现在这个不确定性不再影响 `start` 的成功与否。
 
+### 已定位并修复：`--ephemeral` 的"超时"根本不是超时
+
+矩阵 9d 段（`start --disk … --ephemeral`）在最终二进制上失败：
+`agent-vm[Timeout]: background VM did not report a live control channel in time; it was stopped`。
+把文件时间戳排成时间线就知道这不是"来宾慢"，而是**预算用错了对象**：
+
+| 时刻 | 发生了什么 |
+|---|---|
+| 16:27:3x | `start` 的父进程启动子进程，开始 120 秒验证窗口 |
+| ~16:29:33 | 子进程才把整张 16 GiB 工作盘克隆成 `<disk>.ephemeral-<pid>`（`--ephemeral` 的实现就是先复制） |
+| 16:29:35 | 串口日志显示来宾已经引导到内核（`OpenSBI v1.6` → `Linux version`，一份完整的引导） |
+| 16:29:4x | 120 秒到期 → 父进程判定超时并 `child.kill()` |
+
+两个后果都修了（`ad5202a`）：
+
+1. 需要现场准备盘的启动（`--ephemeral`，或工作盘还不存在）验证预算改为 **600 秒**；已有工作盘的普通启动
+   保持 **120 秒**——坏掉的 VM 仍然要快。超时信息现在直接写出预算（`… in {budget} seconds …`），不再说"in time"。
+2. 超时路径杀掉子进程之后，会按同一个命名删掉它留下的 `<disk>.ephemeral-<pid>` 与 `.lock`。被强制结束的进程
+   不会运行自己的清理，实测那两个孤儿文件（16 GiB 的副本 + 我们告诉用户"不要手工删"的锁）就留在盘边。
+   命名收进 `config::ephemeral_path`，父进程与子进程共用一个来源，避免拼写漂移；单元测试覆盖"副本和锁都没了、
+   请求的工作盘本身没被碰"。
+
+**修后实测**（PE `9bff7e7c…` = HEAD `ad5202a`，矩阵 9d+10 段单独续跑，`out-clitail.log`）：
+**7 PASS / 0 FAIL** —— `ephemeral start`/`health`/`stop` 全部 rc=0，退出后目录里既没有 `.ephemeral-*`
+也没有实例记录残留；随后同一条链里完整矩阵从头再跑一遍（见"最终一轮"）。
+
 ### 本轮的运行环境（读数字前先看这段）
 
 - 本轮运行目录是 `D:\agent-vm-r3`，它**带目录级 NTFS 压缩**（`Get-Item` 属性里有 `Compressed`；早先的
@@ -415,8 +441,9 @@ Windows 何时把那个文件交出来**。现在这个不确定性不再影响 
 
 ## 已通过
 
-- 钉版 `nightly-2026-11-28` 下 core／all-features Clippy `-D warnings` 和 36 项 Rust 单元／集成测试
-  （`cargo test --all-features`，含 `stop` 的进程存活判定与"只读句柄不挡写"这两条本轮新增的回归）。
+- 钉版 `nightly-2026-11-28` 下 core／all-features Clippy `-D warnings` 和 37 项 Rust 单元／集成测试
+  （`cargo test --all-features`，含本轮新增的三条回归：`stop` 的进程存活判定、"只读句柄不挡写"、
+  "被杀掉的 `--ephemeral` 子进程不留副本与锁"）。
 - exe 同目录配置首次生成（2 vCPU／2048 MiB／8 GiB）、空启动路径拒绝、image/disk 决策和命令行覆盖。
 - 新建工作盘按配置扩容、已有盘显式扩容、拒绝缩小，以及同进程锁路径回归。
 - 容量检查按真实 MBR/GPT 分区偏移和真实 mkfs.ext4 超级块核对；已用空间 120% 与失败清理有回归。
