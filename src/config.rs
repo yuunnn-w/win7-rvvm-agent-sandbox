@@ -78,6 +78,9 @@ pub struct RunConfig {
     pub settings_file: Option<PathBuf>,
     pub image_explicit: bool,
     pub disk_explicit: bool,
+    /// Set when the instance path came from `--instance-file`, so deriving one from the
+    /// work disk must not replace it.
+    pub instance_explicit: bool,
     pub attach_console: bool,
     pub console_settings: Option<crate::settings::Settings>,
 }
@@ -103,6 +106,7 @@ impl Default for RunConfig {
             settings_file: None,
             image_explicit: false,
             disk_explicit: false,
+            instance_explicit: false,
             attach_console: false,
             console_settings: None,
         }

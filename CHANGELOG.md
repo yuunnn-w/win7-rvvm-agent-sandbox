@@ -78,6 +78,11 @@
   使用文件控制台模式时创建父目录，后端错误也会带上具体路径，并补了单元测试（嵌套目录被创建、日志文件本身
   不动、stdio 模式不创建）。顺带暴露：`check-core.sh` 只编 no-default-features，`engine` 里的类型错误要等到
   完整构建才发现——`backend()` 收 `&str`，`format!` 的结果要取引用。
+- **`--instance-file` 之前会被忽略**（CLI 矩阵的 9b 段发现的真实缺陷）：`--disk` 是在解析循环**之后**应用的，
+  而 `RunConfig::set_disk` 会顺手把 `instance_file`/`ports_file` 改成按盘推导的默认值，于是
+  `start --disk X --instance-file Y` 把记录写在 `X.instance.json`，随后
+  `health/ports/stop --instance-file Y` 一律报"找不到文件"（rc=4），紧接着的 `start` 又撞上 Busy。
+  现在显式的实例路径被保留（`instance_explicit`），两种参数顺序都有单元测试覆盖。
 - **已知限制（本轮确认，未改设计）**：默认串口日志是 `<当前目录>/logs/serial.log`，**按目录而不是按工作盘命名**。
   同一目录里跑多张盘时，它们共用一份日志：后开的 VM 会截断前一台的日志，若前一台还占着文件，
   后开的会报 `file serial initialization failed for console log …`（现在这条错误会带上路径）。

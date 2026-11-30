@@ -167,6 +167,7 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
     }
     let mut image_cli = None;
     let mut disk_cli = None;
+    let mut instance_cli = None;
     while let Some(flag) = cursor.flag()? {
         match flag.as_str() {
             "--config" => {
@@ -195,10 +196,9 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
                     })?
             }
             "--ephemeral" => config.ephemeral = true,
-            "--instance-file" => {
-                config.instance_file = cursor.path(&flag)?;
-                config.ports_file = instance::ports_path(&config.instance_file);
-            }
+            // Held aside: --disk is applied after the loop and would otherwise overwrite
+            // the instance path that was asked for explicitly.
+            "--instance-file" => instance_cli = Some(cursor.path(&flag)?),
             _ => return Err(unknown(flag)),
         }
     }
@@ -209,6 +209,11 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
     if let Some(disk) = disk_cli {
         config.set_disk(disk);
         config.disk_explicit = true;
+    }
+    if let Some(instance) = instance_cli {
+        config.instance_file = instance;
+        config.ports_file = instance::ports_path(&config.instance_file);
+        config.instance_explicit = true;
     }
     resolve_run_config(config, settings)
 }
@@ -224,7 +229,13 @@ fn resolve_run_config(mut config: RunConfig, settings: Settings) -> Result<RunCo
     }
     if !has_disk_setting && has_image_setting {
         let derived = settings::derived_disk(&settings.base, &config.image);
+        let explicit_instance = config.instance_explicit;
+        let instance_file = config.instance_file.clone();
         config.set_disk(derived);
+        if explicit_instance {
+            config.ports_file = instance::ports_path(&instance_file);
+            config.instance_file = instance_file;
+        }
     }
     if !config.disk.exists() {
         if !config.image.is_file() {
@@ -718,6 +729,48 @@ mod tests {
         assert_eq!(config.hardware.cpus, 4);
         assert_eq!(config.hardware.memory_mib, 4096);
         assert_eq!(config.hardware.disk_size_gib, 32);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn explicit_instance_file_survives_the_disk_derivation() {
+        // The matrix caught this: `start --disk X --instance-file Y` wrote the record at
+        // X.instance.json, because --disk is applied after the parse loop and overwrote it.
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-instance-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            "[vm]\ncpus=2\nmemory_mib=2048\n[paths]\ndisk=vm.img\n",
+        )
+        .unwrap();
+        std::fs::write(directory.join("vm.img"), b"disk").unwrap();
+        let disk = directory.join("vm.img").into_os_string();
+        let instance = directory.join("custom.json");
+        for arguments in [
+            vec![
+                OsString::from("--config"),
+                path.clone().into_os_string(),
+                OsString::from("--instance-file"),
+                instance.clone().into_os_string(),
+                OsString::from("--disk"),
+                disk.clone(),
+            ],
+            vec![
+                OsString::from("--config"),
+                path.clone().into_os_string(),
+                OsString::from("--disk"),
+                disk.clone(),
+                OsString::from("--instance-file"),
+                instance.clone().into_os_string(),
+            ],
+        ] {
+            let mut cursor = Cursor::new(arguments);
+            let config = run_options(&mut cursor).expect("parse instance file and disk");
+            assert_eq!(config.instance_file, instance);
+            assert_eq!(config.ports_file, instance::ports_path(&instance));
+        }
         let _ = std::fs::remove_dir_all(directory);
     }
 }
