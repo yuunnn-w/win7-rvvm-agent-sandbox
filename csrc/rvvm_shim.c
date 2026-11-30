@@ -8,6 +8,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <rvvm/rvvm.h>
 #include <rvvm/rvvm_board.h>
 #include <rvvm/rvvm_blk.h>
@@ -96,32 +100,59 @@ static void agent_file_remove(chardev_t *dev)
     free(serial);
 }
 
+static unsigned agent_open_error(void)
+{
+#ifdef _WIN32
+    return (unsigned)GetLastError();
+#else
+    return (unsigned)errno;
+#endif
+}
+
+static bool agent_file_missing(unsigned error)
+{
+#ifdef _WIN32
+    return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
+#else
+    return error == ENOENT;
+#endif
+}
+
 bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit)
 {
     if (!vm || !path) return false;
     agent_file_chardev_t *serial = safe_new_obj(agent_file_chardev_t);
+    unsigned last_error = 0;
+    int attempts = 0;
     // The log of the *previous* run of this same disk is closed when its process is reclaimed,
     // and Windows can lag a few hundred milliseconds behind that. Retrying here is what keeps a
     // `start` immediately after `stop` from failing with an opaque backend error; the CLI matrix
     // saw exactly that. Bounded, and the error is still reported if it never clears.
-    for (int attempt = 0; attempt < 20 && !serial->file; ++attempt) {
-        serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
+    //
+    // TRUNC without CREAT is what actually truncates: `rvopen` maps CREAT to OPEN_ALWAYS and
+    // ignores TRUNC in that branch, so the combination we used to ask for never cleared the
+    // previous run's bytes. A new boot then wrote over the head of the old log and left its tail
+    // behind — a file with a stale end is worse than a fresh one, and the observed output starts
+    // from byte 0 anyway. A missing file is created instead.
+    for (; attempts < 20 && !serial->file; ++attempts) {
+        serial->file = rvopen(path, RVFILE_RW | RVFILE_TRUNC);
+        if (!serial->file) last_error = agent_open_error();
+        if (!serial->file && agent_file_missing(last_error)) {
+            serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT);
+            if (serial->file) break;
+            last_error = agent_open_error();
+        }
         if (serial->file) break;
         // A log written by the previous run of this same disk may still be closing, or being
         // scanned by the OS. Waiting is cheap; failing a VM start over a diagnostic sink is not.
         sleep_ms(500);
     }
     if (!serial->file) {
-        // Last resort: keep going without truncating. The console of a running VM matters more
-        // than a clean log file, and appending still captures everything from this boot.
-        serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT);
-        if (serial->file) {
-            serial->offset = rvfilesize(serial->file);
-            rvvm_warn("Serial log %s is busy; appending from offset %llu instead of truncating",
-                      path, (unsigned long long)serial->offset);
-        }
-    }
-    if (!serial->file) {
+        // RVVM only names a sharing violation here, and that is not what the matrix hit. Without
+        // the OS code every failed open looks the same, which is how this stayed unfixed for
+        // three rounds.
+        rvvm_error("Cannot open serial log %s: open failed with OS error %u after %d attempts",
+                   path, last_error, attempts);
         free(serial);
         return false;
     }
