@@ -36,7 +36,7 @@ Rust 标准库构建依赖来自固定 rust-src。模板使用受控 Alpine 仓�
 
 | 要升级的东西 | 改哪里 | 同时必须做的检查 |
 |---|---|---|
-| 内核点版本 | `scripts/build-kernel.sh` 的 `VERSION` 与 `SHA` | 只在同一 LTS 线内直接换点版本（理由见 `docs/adr/0001`）；生成 `.config` 后确认 `POWER_RESET_SYSCON_POWEROFF`、`EXT4_FS`、`BLK_DEV_NVME`、`R8169` 仍是 `y`——这四项坏掉分别表现为关机无响应、根盘不挂载、没有盘、没有网 |
+| 内核点版本 | `scripts/build-kernel.sh` 的 `VERSION` 与 `SHA` | 只在同一 LTS 线内直接换点版本（理由见 `docs/adr/0001`）；生成 `.config` 后确认 `POWER_RESET_SYSCON_POWEROFF`、`EXT4_FS`、`BLK_DEV_NVME`、`R8169` 仍是 `y`——这四项坏掉分别表现为关机无响应、根盘不挂载、没有盘、没有网；再确认 `TUN`、`BRIDGE`、`VETH`、`WIREGUARD`、`NF_TABLES`、`NF_CONNTRACK`、`IP_NF_IPTABLES` 也是 `y`（镜像里没有 `/lib/modules`，写成 `m` 等于不存在：来宾侧的表现是 `ip tuntap add` 报 `open: No such file or directory`） |
 | Alpine 版本 | rootfs 下载处的版本号与 `SHA` | `python3 image/check-packages.py` 换索引重跑；`clangNN`/`phpNN`/`rust-clippy` 这类带版本的包名每个版本都可能变（3.24 上 `clang` 与 `phpNN-cli` 都不存在） |
 | 预置包 | `image/agent-dev-packages.txt` | 同上；新包只能安装、不能 enable（AGENTS 原则 17，运行开销不允许变差） |
 | Rust | `image/preseed-rustup.py` 的 `AGENT_RUST_STABLE`／`AGENT_RUST_NIGHTLY` | `nightly-…` 必须与 `rust-toolchain.toml`、`scripts/build-win7.sh` 的钉住一致——tier-3 的 `x86_64-win7-windows-gnu` 要用同一晚的 `rust-src`；目标 std 只给 stable 通道装 |
