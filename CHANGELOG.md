@@ -93,6 +93,12 @@
   第二次 TRUNC 打开——矩阵里表现为一个**毫不相干的盘**报 `file serial initialization failed for console log
   logs/serial.log`。`--console-log` 仍然优先，且两种参数顺序都有测试；显式路径所在目录不存在时依旧会自动创建。
   这是行为变更：升级后请在工作盘旁边找日志（`docs/OPERATIONS.md` §1 与 §1.1 已更新）。
+- **`stop` 现在等工作盘锁真正归还才返回**：实例记录是在 VM 进程结束**之前**删掉的，磁盘与它的 `.serial.log`
+  还占着，紧跟的 `start` 会撞上 Busy 或报"串口文件打不开"——CLI 矩阵里 `restart same disk after stop`
+  这条失败就是这么来的（看起来像产品缺陷，其实是操作时序）。`stop` 现在在最长 30 秒内等工作盘锁可以被
+  重新取得（就是新 `start` 会问 OS 的同一把锁，从调用方视角观察），等不到也只是打印一行提示，不改变成功语义。
+  显式 `--instance-file` 的记录名推不出工作盘时跳过这个等待——第一版把"推不出"写成了错误，
+  反而让 `stop --instance-file work/instance.json` 失败（`a469f4f` 修回，`instance.rs` 两种命名都有测试）。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 
