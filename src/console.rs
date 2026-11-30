@@ -149,7 +149,7 @@ pub fn mirror_serial(path: &Path, stop: &std::sync::atomic::AtomicBool) {
     use std::io::{Read, Write};
     let mut offset = 0u64;
     while !stop.load(std::sync::atomic::Ordering::Acquire) {
-        if let Ok(mut file) = std::fs::OpenOptions::new().read(true).open(path) {
+        if let Ok(mut file) = crate::platform::open_shared_read(path) {
             let length = file.metadata().map(|value| value.len()).unwrap_or(0);
             if length < offset {
                 offset = 0;

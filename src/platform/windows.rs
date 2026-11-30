@@ -7,6 +7,15 @@ use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 
 unsafe extern "system" {
+    fn CreateFileW(
+        path: *const u16,
+        access: u32,
+        share: u32,
+        security: *mut core::ffi::c_void,
+        disposition: u32,
+        flags: u32,
+        template: *mut core::ffi::c_void,
+    ) -> *mut core::ffi::c_void;
     fn TerminateProcess(process: *mut core::ffi::c_void, code: u32) -> i32;
     fn OpenProcess(access: u32, inherit: i32, process_id: u32) -> *mut core::ffi::c_void;
     fn GetExitCodeProcess(process: *mut core::ffi::c_void, code: *mut u32) -> i32;
@@ -53,6 +62,40 @@ unsafe extern "system" {
         old: *mut u32,
     ) -> i32;
     fn VirtualFree(address: *mut core::ffi::c_void, size: usize, kind: u32) -> i32;
+}
+
+/// Open a file for reading the way the emulator does: readable by others at the same time.
+///
+/// `std::fs::File::open` shares only for reading on Windows, so the console mirror's handle
+/// blocked the emulator from re-opening its own serial log for writing - a VM start after a
+/// stop failed on nothing but our own file handle.
+pub fn open_shared_read(path: &Path) -> Result<File> {
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    let wide = wide(path)?;
+    // SAFETY: `wide` is NUL terminated; the handle is either wrapped into an owning File or
+    // closed on every error path below.
+    unsafe {
+        let handle = CreateFileW(
+            wide.as_ptr(),
+            GENERIC_READ,
+            FILE_SHARE_READ_WRITE_DELETE,
+            core::ptr::null_mut(),
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL,
+            core::ptr::null_mut(),
+        );
+        if handle.is_null() || handle as isize == -1 {
+            return Err(Error::io(
+                format!("open {} for shared reading", path.display()),
+                std::io::Error::last_os_error(),
+            ));
+        }
+        use std::os::windows::io::FromRawHandle;
+        Ok(File::from_raw_handle(handle))
+    }
 }
 
 /// Whether a process id is no longer running.

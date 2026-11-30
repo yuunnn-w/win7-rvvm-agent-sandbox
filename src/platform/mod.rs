@@ -18,8 +18,8 @@ pub use unix::{
 };
 #[cfg(windows)]
 pub use windows::{
-    allocated_size, available_space, make_sparse, preflight_host, process_exited, replace_file,
-    terminate_self,
+    allocated_size, available_space, make_sparse, open_shared_read, preflight_host, process_exited,
+    replace_file, terminate_self,
 };
 
 /// The nearest existing path at or above `path`.

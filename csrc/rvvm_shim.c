@@ -106,7 +106,10 @@ bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit
     // saw exactly that. Bounded, and the error is still reported if it never clears.
     for (int attempt = 0; attempt < 20 && !serial->file; ++attempt) {
         serial->file = rvopen(path, RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC);
-        if (!serial->file) sleep_ms(500);
+        if (serial->file) break;
+        // A log written by the previous run of this same disk may still be closing. Waiting is
+        // cheap; failing a VM start on it is not.
+        sleep_ms(500);
     }
     if (!serial->file) {
         free(serial);

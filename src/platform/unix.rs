@@ -90,6 +90,12 @@ pub fn process_exited(pid: u32) -> bool {
     }
 }
 
+/// POSIX has no mandatory share modes, so a plain read open is already shareable.
+pub fn open_shared_read(path: &Path) -> Result<File> {
+    File::open(path)
+        .map_err(|error| Error::io(format!("open {} for reading", path.display()), error))
+}
+
 /// Ends this process. The Windows path has to ask the OS directly because a VM process
 /// that finished its own shutdown has been measured hanging in the C runtime exit path
 /// (see `docs/TROUBLESHOOTING.md`); on Unix the ordinary process exit is used, which has
