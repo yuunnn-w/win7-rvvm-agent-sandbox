@@ -151,7 +151,13 @@ impl Machine {
         }
         let disk_path = path_cstring(disk)?;
         // SAFETY: disk_path is UTF-8 on Windows/native bytes on Unix and remains live for the call.
-        if !unsafe { agent_disk_init(self.pointer(), disk_path.as_ptr(), config.hardware.disk_writeback) } {
+        if !unsafe {
+            agent_disk_init(
+                self.pointer(),
+                disk_path.as_ptr(),
+                config.hardware.disk_writeback,
+            )
+        } {
             return Err(backend("exclusive NVMe work disk initialization failed"));
         }
         if config.network != NetworkMode::Off {

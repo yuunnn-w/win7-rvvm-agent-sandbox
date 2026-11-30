@@ -171,10 +171,8 @@ impl Settings {
                         .ok_or_else(|| config_error(path, index, "invalid JIT cache size"))?
                 }
                 ("vm", "disk_writeback") => {
-                    settings.hardware.disk_writeback =
-                        parse_bool(&value).ok_or_else(|| {
-                            config_error(path, index, "expected true or false")
-                        })?
+                    settings.hardware.disk_writeback = parse_bool(&value)
+                        .ok_or_else(|| config_error(path, index, "expected true or false"))?
                 }
                 ("paths", "image" | "template") => {
                     settings.image = nonempty_path(&value).map(|path| settings.base.join(path));
@@ -427,14 +425,16 @@ disk = work/img.img
 
     #[test]
     fn the_performance_knobs_are_configurable_and_bounded() {
-        let directory =
-            std::env::temp_dir().join(format!("agent-vm-perf-{}", std::process::id()));
+        let directory = std::env::temp_dir().join(format!("agent-vm-perf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).unwrap();
         let path = directory.join("agent-vm.ini");
         // The shipped defaults are what a fresh config must carry.
         let fresh = Settings::load(&path, true).unwrap();
-        assert_eq!(fresh.hardware.jit_cache_mib, Hardware::default().jit_cache_mib);
+        assert_eq!(
+            fresh.hardware.jit_cache_mib,
+            Hardware::default().jit_cache_mib
+        );
         assert!(!fresh.hardware.disk_writeback);
 
         std::fs::write(
@@ -446,7 +446,8 @@ disk = work/img.img
         assert_eq!(settings.hardware.jit_cache_mib, 64);
         assert!(settings.hardware.disk_writeback);
         // Rewriting the disk path must not lose the tuning lines (they are not [paths]).
-        settings.persist_disk(&settings.disk.unwrap()).unwrap();
+        let disk = settings.disk.clone().unwrap();
+        settings.persist_disk(&disk).unwrap();
         assert_eq!(
             Settings::load(&path, false).unwrap().hardware.jit_cache_mib,
             64
@@ -460,7 +461,11 @@ disk = work/img.img
         );
         std::fs::write(&path, "[vm]\njit_cache_mib=8192\n[paths]\ndisk=work.img\n").unwrap();
         assert!(Settings::load(&path, false).is_err());
-        std::fs::write(&path, "[vm]\ndisk_writeback=maybe\n[paths]\ndisk=work.img\n").unwrap();
+        std::fs::write(
+            &path,
+            "[vm]\ndisk_writeback=maybe\n[paths]\ndisk=work.img\n",
+        )
+        .unwrap();
         assert!(Settings::load(&path, false).is_err());
         let _ = std::fs::remove_dir_all(directory);
     }
