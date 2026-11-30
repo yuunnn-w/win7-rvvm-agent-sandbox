@@ -71,6 +71,10 @@ python3 image/check-packages.py
 
 `tests/test_guest.py` 需要 Linux procfs（`/proc/net/tcp`、`/proc/*/fd`、`boot_id`），在其他平台自动跳过；CI 的 core 作业必须实际执行它。`check-core.sh` 会探测可用的解释器，因为 Windows 的 `python3` 只是 Store 占位程序。
 `image/check-packages.py` 需要网络（下载 Alpine 官方 riscv64 索引）：预置清单里任何失效包名都会在这里失败，而不是拖到模板构建时。改 `image/agent-dev-packages.txt` 必须跑它。
+它同样校验两份 npm 清单（`agent-npm-packages.txt` 全局 CLI、`agent-npm-offline.txt` 前端库缓存），按 `name@version` 的 tarball URL 逐个 HEAD。
+**门禁能证明"这个版本存在"，证明不了"这套组合能解析"**：0.4.0 第一次构建就是在灌缓存时 ERESOLVE 失败——
+`@vitejs/plugin-react` 6.x 的 peer 只接受 vite ^8，而 vite 8 在 riscv64 上没有 rolldown 原生绑定。
+所以钉版本时要连带 peer 一起看，冲突会在 provisioning 里 loudly 失败（`set -eu`），不会被吞掉。
 
 真机验收的纪律（本轮踩过）：一台宿主上**同时只跑一个 VM**，脚本串行执行；结束 VM 只用
 `agent-vm stop`，不要用 `taskkill /IM agent-vm.exe /F`——按映像名杀会杀掉别的脚本刚启动的后台 VM，
@@ -88,6 +92,11 @@ python3 image/check-packages.py
 0.3.1 就是靠它抓到两处"文档说开了、来宾里其实没有"的：模块写了 `=m` 而镜像没有 `/lib/modules`，
 以及 provisioning 写的 fstab 被 `build-template.sh` 重写丢掉。验收脚本里每条来宾命令都要带客户端 `timeout`
 （一次 masquerade 规则安装把 SSH 通道卡了 8 分钟，整条链停住）。
+
+**喂给来宾的脚本必须去掉 CR**。这些文件在 Windows 上编辑，常见行尾是 CRLF；宿主侧的 bash 能容忍，
+BusyBox ash 对 `set -u\r` 直接报 `set: illegal option -`，表现是"整个来宾脚本 0 项检查"而不是错误。
+0.4.0 的 `test/ecology-check.sh` 与 `run-cli-checks.sh` 因此都先把脚本 `tr -d '\r'` 再交给 `sh -s`。
+判断行尾别用 `grep -c $'\r'`（Git Bash 里它会退化成匹配字母 r），用 `od -c 文件 | head`。
 
 完整 RVVM 需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`：
 
