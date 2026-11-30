@@ -14,7 +14,8 @@ pub use lock::{lock_path, DiskLock};
 
 #[cfg(unix)]
 pub use unix::{
-    allocated_size, available_space, make_sparse, preflight_host, process_exited, terminate_self,
+    allocated_size, available_space, make_sparse, open_shared_read, preflight_host, process_exited,
+    terminate_self,
 };
 #[cfg(windows)]
 pub use windows::{
@@ -60,7 +61,37 @@ pub fn replace_file(
 
 #[cfg(test)]
 mod tests {
-    use super::existing_ancestor;
+    use super::{existing_ancestor, open_shared_read};
+    use std::io::Read;
+
+    #[test]
+    fn a_shared_read_handle_does_not_block_a_writer() {
+        // The console mirror holds the serial log open while the emulator writes to it. On
+        // Windows the reader's share modes decide whether that is allowed at all, which is what
+        // a `start` right after a `stop` used to fail on.
+        let directory = std::env::temp_dir().join(format!("agent-vm-share-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("serial.log");
+        std::fs::write(
+            &path,
+            b"first boot
+",
+        )
+        .unwrap();
+
+        let mut reader = open_shared_read(&path).expect("shared read open");
+        let writer = std::fs::OpenOptions::new()
+            .write(true)
+            .truncate(true)
+            .open(&path)
+            .expect("the reader must not block a writer");
+        drop(writer);
+
+        let mut text = String::new();
+        reader.read_to_string(&mut text).ok();
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
     use std::path::Path;
 
     #[test]
