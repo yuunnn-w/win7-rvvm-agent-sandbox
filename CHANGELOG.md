@@ -100,6 +100,13 @@
   `OpenProcess`+`GetExitCodeProcess`，POSIX 用 `kill(pid,0)`），上限 30 秒；等不到只打印一行提示，不改变成功语义。
   实例记录同时保存工作盘路径（`0720d82`）便于排查，旧记录没有该字段时回退到按文件名推导。
   单元测试覆盖"当前进程算活着、没用过的 id 算已退出"。
+- **"刚 stop 就 start 同一张盘"真正的原因不是 OS 慢，而是我们自己的句柄**：控制台镜像线程用
+  `std::fs::OpenOptions::open` 打开串口日志，Windows 上 std 只以 `FILE_SHARE_READ` 共享，
+  于是这个只读句柄挡住了模拟器再以自己的方式打开同一个文件写——`start` 报
+  `file serial initialization failed for console log <路径>`。改成 `CreateFileW` 以
+  `FILE_SHARE_READ|WRITE|DELETE` 打开再包成 `File`（POSIX 没有强制共享模式，普通 open 即可），
+  并加了一条测试证明"只读句柄不挡写"。这是本轮最后一条矩阵失败的真实原因；之前几次的
+  "等锁"、"等进程退出"、"重试打开"都是围着它打的补丁，保留下来作为防御。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 
