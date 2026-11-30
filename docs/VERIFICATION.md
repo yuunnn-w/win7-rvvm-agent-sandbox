@@ -168,6 +168,16 @@ threading.Thread(...)     # 永远到不了
 | 连续 20 次 `start/stop` | **`start 失败=0 超过30s=0`**；就绪耗时 16–18 秒（20 次里 12 次是 17 秒），关机 6–8 秒 |
 | 每次都检查残留 | **`lingering_vm=no` ×20** —— 关机后来宾进程自己结束，没有留下占锁占核的进程（这是 `platform::terminate_self` 那条修复的直接验证） |
 
+同一件事再用**产品自己的读数**（`inspect --disk` 的 `allocated_bytes`，来自 `GetCompressedFileSizeW`；
+`inspect` 按设计拒绝正在被 VM 占用的盘，所以每个采样都在停机状态取——这同时证明效果不依赖设备被关闭）：
+
+| 步骤 | `allocated_bytes` |
+|---|---|
+| `create` 出 16 GiB 工作盘 | 10,975,444,992 |
+| 来宾内写 2 GiB 文件、`sync`、`stop`（rc=0） | 13,122,338,816（**+2,146,893,824**，正好 2 GiB） |
+| 来宾内删除该文件、`sync`、`stop`（rc=0） | 10,975,182,848（**自动回收 2,147,155,968**，没有任何 fstrim） |
+| 再启动执行 `agent-fstrim` | 报 `5.7 GiB trimmed`，而宿主文件几乎没变（-262 KiB）—— 空洞早已归还，深度回收只是兜底 |
+
 两个说明：①脚本里的 `wait_ready()` 复用了外层循环的变量名 `i`，所以上面 20 行都印成 `cycle 01`，计数以行数为准
 （已修，见 `test/README.md` 的脚本说明）；②末尾那句"残留 agent-vm 进程数=5"统计的是**更早**留下的 5 个旧进程
 （映像名正好是 `agent-vm.exe`，本轮用的是 `agent-vm-new.exe`），本轮 20 次启停没有新增残留。

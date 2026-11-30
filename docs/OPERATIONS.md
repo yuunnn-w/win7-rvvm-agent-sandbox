@@ -27,7 +27,13 @@ agent-vm.exe stop
 
 `--network off` 只用于不需要网络的前台救援。后台管理和自动端口发布需要网络开启。
 
-`stop` 通过私有控制通道请来宾关机，然后等待实例记录消失，预算 600 秒。实测：装载完整预置工具链的来宾在 12 核宿主上关机耗时约 3 分钟（串口会依次出现 `The system is going down NOW!`、`Requesting system poweroff`、`reboot: Power down`），真实 Win7 会更慢，所以预算放宽到 10 分钟。若仍然超时，用 `health` 判断来宾是否还在，确实卡住时才结束进程，此时不保证未落盘的数据。
+`stop` 通过私有控制通道请来宾关机，然后等待实例记录消失，预算 600 秒。实测（装载完整预置工具链的来宾，
+12 核 Windows 宿主，0.3.0）：关机 **6–8 秒**完成，连续 20 次启停全部 `stop rc=0`，并且每次都确认过
+没有残留的 VM 进程；串口会依次出现 `The system is going down NOW!`、`Sent SIGTERM/SIGKILL`、
+`Requesting system poweroff`、`reboot: Power down`。真实 Win7 SP1 上会更慢，所以预算仍保留 10 分钟。
+若仍然超时，先 `agent-vm health` 判断来宾是否还在（`{"ok":true}` 的应答不等于已经执行——见
+`docs/VERIFICATION.md` 里 `stream.flush()` 那个缺陷），确实卡住时才结束进程，此时不保证未落盘的数据。
+**不要用 `reboot`**：见上一节。
 
 ## 2. WSL 式控制台
 
