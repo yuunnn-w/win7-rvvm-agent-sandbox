@@ -221,7 +221,7 @@ threading.Thread(...)     # 永远到不了
 | `stability-check.sh`（`REBOOT=1 CYCLES=10`） | **rc=0**。reboot 45 秒回来；`discard` 仍然成立（写 1 GiB → 宿主 +1024 MiB，删除 → 自动回收 1023 MiB）；`backup→verify→restore→能开机`（`restored-boot-ok`）；10 次启停全部 `lingering_vm=no`，就绪 20–22 秒、关机 8–9 秒（这台机器当时被 5 个修复前遗留的、无法结束的进程占了约 5 个核，见 `docs/TROUBLESHOOTING.md`） |
 | `final-check.sh` | **rc=0**（`start` 13–16 秒就绪、22 与 8831 published、curl 200、`stop` rc=0 5 秒） |
 | `run-cli-checks.sh` 矩阵 | **PASS=32 / FAIL=1**。`--instance-file`、`ports`、8831 发布这些之前失败的项目现在全部通过（其中两条是矩阵脚本自己的时序缺陷：查得太早、漏了 `--instance-file`，已修） |
-| 唯一仍失败的一条 | `restart same disk after stop (lock released)`：`file serial initialization failed for console log work/work2.img.serial.log`。**同样的"停这张盘→再启动这张盘"在独立探测里第一次就被接受**（`probe-timing.sh`：`attempt 1: start accepted`），在 20 次启停里也没有失败过；矩阵是在同一轮里连续"停 A→起 B→停 B→立刻再起 B"，中间还夹着大 I/O，Windows 释放句柄更慢。结论：这是已定位、已缓解（等 PID 退出 + shim 有界重试）、但未彻底消除的时序项，不是锁语义错误。下一轮候选：日志被占时改追加/换名而不是失败 |
+| 唯一仍失败的一条 | `restart same disk after stop (lock released)`：`file serial initialization failed for console log work/work2.img.serial.log`。**同样的"停这张盘→再启动这张盘"在独立探测里第一次就被接受**（`probe-timing.sh`：`attempt 1: start accepted`），在 20 次启停里也没有失败过；矩阵是在同一轮里连续"停 A→起 B→停 B→立刻再起 B"，中间还夹着大 I/O，Windows 释放句柄更慢。结论：这是已定位、已缓解（等 PID 退出 + shim 有界重试）、但未彻底消除的时序项，不是锁语义错误。下一轮候选：日志被占时改追加/换名而不是失败 →（后续：那个"改追加"其实是空操作；真正的结论与现在的行为见下一节"串口日志其实从未被截断"） |
 
 **为消除它做的三步**（都有测试或实测）：`stop` 等工作盘锁可再取得（`950b19f`）→ 发现锁先关、日志后关，
 改为等**记录的 PID 真的退出**（`566e153`，Windows `OpenProcess`+`GetExitCodeProcess`，POSIX `kill(pid,0)`；
@@ -315,14 +315,61 @@ CLI 矩阵第一次跑到"启动"就失败：`start` 报 rc=7，`start.log` 里�
 重连；但 7 秒不足以跑完一次关机加引导，而当时另一条链的 VM 正好占着宿主的 22 端口——SSH/`health` 连到的是
 **别人的来宾**（它的 boot_id 恰好就是那个"B"）。上一节那条真正的 reboot 缺陷，就是这样被掩盖掉的。
 
-处理：验收改成**单条串行链 + 前值守卫**（先 `agent-vm stop`，再确认没有 VM 尺寸的 `agent-vm.exe`，
-否则直接中止而不是继续测量）；阶段脚本在 SSH 之前先确认 `ports` 里 `0.0.0.0:22 … published` 真的成立
-（最多等 60 秒，因为来宾里 sshd 在 agent-control 之后才启动），否则以 rc=3 退出并打印 `ports`。
+处理：验收改成**单条串行链 + 前值守卫**（先 `agent-vm stop`，再确认这个运行目录里没有仍持有的
+`agent-vm*` 进程——守卫按**映像路径**数，不按工作集：工作集会因空闲被换出而偏小，也认不出更早遗留、
+无法结束的进程，用它判断会既漏报又误报），否则直接中止而不是继续测量；阶段脚本在 SSH 之前先确认
+`ports` 里 `0.0.0.0:22 … published` 真的成立（最多等 60 秒，因为来宾里 sshd 在 agent-control 之后才启动），
+否则以 rc=3 退出并打印 `ports`。
 下面所有启停/复位/空间回收的数字都满足这条前提。
 
 
 
-### 环境限制（不是产品缺陷）
+### 已定位并修复：串口日志其实从未被截断，而"日志打不开"不该让 `start` 失败
+
+矩阵里最后一条失败（`restart same disk after stop`）到这一轮才拆开看清。之前写成"真实原因是共享模式"
+**只对了一半**：那条修复确实让独立探测 `probe-serial.sh` 从失败变成 `attempt 1: accepted (+17s)`
+（14:34 的输出），但同一个二进制重跑矩阵时 9b 仍然失败（14:26 的 `out-cli.log`：32 PASS / 1 FAIL）。
+两条当时没看见的事实：
+
+1. **`rvopen(RVFILE_RW | RVFILE_CREAT | RVFILE_TRUNC)` 里的 TRUNC 是被忽略的**：librvvm
+   `src/util/blk_io.c` 在有 `CREAT` 时一律走 `OPEN_ALWAYS`，只有不带 `CREAT` 才用 `TRUNCATE_EXISTING`。
+   所以每轮启动**不清空**上一轮的日志：新的串口从偏移 0 覆盖上去，旧日志剩下的字节留在文件尾部——
+   所谓"本次运行的串口日志"里混着两轮内容。现在先 `RW|TRUNC`（真截断），只有报"文件不存在"时才
+   `RW|CREAT`（`797e806`）。上一条"日志被占就改追加"的修补因此是**空操作**（两次调用完全相同），
+   这就是它没有改变矩阵结果的原因。
+2. **RVVM 只对 `ERROR_SHARING_VIOLATION` 打印 `File is busy`，其它打开失败完全沉默**。失败的
+   `start.log` 里没有那行 → 当时不是 sharing violation；但没有任何错误码，所以"句柄没释放"这个假设
+   三轮里都无法被证实或否证。现在失败路径带 `OS error <n>` 与尝试次数（同上）。
+
+同时改了语义：**诊断落点不能决定 VM 能不能启动**。有界重试（10 秒）用完后仍打不开请求的日志，
+就把这一轮写到 `<请求路径>.<pid>` 并在宿主诊断流里明确说明写到哪；只有两个都失败才仍是 rc=7
+（`e2180d0`）。`docs/OPERATIONS.md` §1.1 与 `docs/TROUBLESHOOTING.md` 已同步。
+
+**独立探测的实测**（`test/probe-restart.sh`，PE `a5642b69…` = HEAD `e2180d0`，`D:\agent-vm-r3`）：
+
+| 步骤 | 实测 |
+|---|---|
+| `create` → `start` → `health` | rc=0，新来宾 `boot_id=6b195d8b…` |
+| `stop` | rc=0，**6 秒**；留下 `r.img.serial.log` 19,869 字节 |
+| 停下之后系统对这个文件允许什么 | 用 `build-wsl/probe-open.ps1` 逐个试：`Open`/`Truncate` × 五种共享模式**全部 OK**（`Append` 失败是 .NET 的 API 约束，与本产品无关）——那一刻没有任何句柄挡着它 |
+| **立刻再 `start` 同一张盘** | **rc=0，12 秒**；`health` 返回**新的** `boot_id=7780f563…` |
+| 日志确实是本轮的 | 第二次启动后文件 19,265 字节，`Linux version` 计数 = **1**（截断生效；旧内容没有残留） |
+| 收尾 `stop` | rc=0 |
+
+这条探测在矩阵之前就跑通了，说明剩下的不确定性不是"锁语义"或"我们的句柄"，而是**在高 I/O 压力后
+Windows 何时把那个文件交出来**。现在这个不确定性不再影响 `start` 的成功与否。
+
+### 本轮的运行环境（读数字前先看这段）
+
+- 本轮运行目录是 `D:\agent-vm-r3`，它**带目录级 NTFS 压缩**（`Get-Item` 属性里有 `Compressed`；早先的
+  `compact /u /s:` 只清除了当时存在的文件，目录标志还在，新建的文件又变回压缩）。因此本轮**不产出任何空间
+  口径的数字**；`discard`/`allocated_bytes` 的结论沿用上面在 `D:\agent-vm-trim-test`（真正未压缩）里做的那一轮。
+  时间与 PASS/FAIL 类结论不受压缩影响。
+- 这台宿主上还有 5 个更早遗留、系统无法结束的 VM 进程（各占一个核，见 `docs/TROUBLESHOOTING.md`），
+  它们会让就绪/关机耗时偏慢几个到几十个秒。它们只能靠注销/重启清除，不属于产品缺陷，但本轮所有时间数字
+  都带着这个背景。
+
+
 
 - 这台 WSL2 使用 **mirrored 网络模式**。在这上面 `agent-vm-linux` 发布来宾的 22 时始终被拒：`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`——进程 uid 0、`CapEff=000001ffffffffff`、AppArmor 关闭，同时旧模板也一样失败，因此这不是本轮引入的回归，也没有继续在 WSL 上追。**同一份模板与同一个 PE 在 Windows 上发布、SSH、关机全部正常**，所以网络面的结论都以 Windows 为准。普通 Linux 宿主上要注意的仍然是同一条：绑定 <1024 的端口需要 root 或 `CAP_NET_BIND_SERVICE`。
 - 完整构建链在 WSL 里跑（内核/RVVM/provisioning/chroot/sysroot/Rust 预置/模板），网络验证与关机在 Windows 上跑。

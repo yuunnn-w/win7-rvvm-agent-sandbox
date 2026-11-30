@@ -105,8 +105,21 @@
   于是这个只读句柄挡住了模拟器再以自己的方式打开同一个文件写——`start` 报
   `file serial initialization failed for console log <路径>`。改成 `CreateFileW` 以
   `FILE_SHARE_READ|WRITE|DELETE` 打开再包成 `File`（POSIX 没有强制共享模式，普通 open 即可），
-  并加了一条测试证明"只读句柄不挡写"。这是本轮最后一条矩阵失败的真实原因；之前几次的
-  "等锁"、"等进程退出"、"重试打开"都是围着它打的补丁，保留下来作为防御。
+  并加了一条测试证明"只读句柄不挡写"。这条修复是必要的（独立的"停盘→立刻起盘"探测从失败变成
+  `attempt 1: accepted`），但**它不是矩阵里那条失败的全部原因**——同一份二进制重跑矩阵，
+  `restart same disk after stop` 仍然失败（当时把它写成"真实原因"，是过早收尾，见下面两条）。
+  之前几次的"等锁"、"等进程退出"、"重试打开"都是围着它打的补丁，保留下来作为防御。
+- **`rvopen` 传了 `RVFILE_CREAT` 就会忽略 `RVFILE_TRUNC`**（读 librvvm `src/util/blk_io.c` 得到的事实，
+  不是猜的）：我们一直同时传两个 flag，实际走的是 `OPEN_ALWAYS`，**日志从来没被截断过**。于是新一轮启动
+  从偏移 0 覆盖旧日志，旧日志剩下的字节留在文件尾部——"这一轮的串口日志"里混着上一轮的内容。
+  改成先 `RW|TRUNC`（`TRUNCATE_EXISTING`，真截断），只有文件不存在时才 `RW|CREAT`（`797e806`）。
+- **打不开日志不再让 `start` 失败，并且会把 OS 错误码说出来**：有界重试（10 秒）之后仍打不开，
+  就把这一轮写到 `<请求路径>.<pid>` 并在宿主诊断输出里说明写到哪；两者都失败才报
+  `file serial initialization failed`，此时带 `OS error <n>`。RVVM 自己只对 `ERROR_SHARING_VIOLATION`
+  说话，其它错误一律沉默——所以矩阵里那条失败连续三轮看起来都像"句柄没释放"，而我们无法证实。
+  加了错误码之后先做的是**证伪**：独立探测里 `stop` 之后系统对那个文件的每种打开方式都返回 OK
+  （`build-wsl/probe-open.ps1` 逐个试 `Open/Truncate/Append` × `None/Read/Write/ReadWrite/Delete`），
+  说明那一刻并没有句柄挡着。现在的行为不依赖"是谁挡着"：诊断落点永远不能决定 VM 能不能启动（`e2180d0`）。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 

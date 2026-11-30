@@ -41,7 +41,8 @@ agent-vm.exe stop
 | 文件 | 位置 | 生命周期 |
 |---|---|---|
 | `agent-vm.ini` | exe 同目录 | 首次无参数运行时生成，之后是配置来源 |
-| `<disk>.instance.json` / `.ports.json` / `.start.log` / `.serial.log` | 工作盘旁边 | 前三个在正常关机后清除（`.start.log` 只在启动失败时留下）；`.serial.log` 是串口日志，保留供事后排查，用 `--console-log` 可以换位置 |
+| `<disk>.instance.json` / `.ports.json` / `.start.log` / `.serial.log` | 工作盘旁边 | 前三个在正常关机后清除（`.start.log` 只在启动失败时留下）；`.serial.log` 是本次运行的串口日志——每次 `start` 重新截断，保留供事后排查，用 `--console-log` 可以换位置 |
+| `<请求的日志路径>.<pid>` | 只在请求的串口日志打不开时出现 | 上一次运行的日志偶尔还被系统握着；这时 VM 照常启动，串口写到这个带 pid 的同名兄弟文件里，并在宿主诊断输出里说明写了哪里 |
 | `<config 目录>/agent-vm.global.lock`、`<disk>.lock` | 配置目录 / 工作盘旁边 | 由 OS 管理的强制锁，进程结束时释放；不要手工删 |
 | `agent-vm-<版本>.fw.bin` | **exe 同目录**（不可写时退到系统临时目录） | 只在 VM 运行期间存在，机器释放时删除 |
 

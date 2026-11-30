@@ -3,9 +3,10 @@
 ## 启动与构建
 
 - `rvvm feature requires ...`：使用 `scripts/build-rvvm.sh` 并传入有效固件，完整构建需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`。
-- `file serial initialization failed for console log <路径>`：文件控制台打不开那个路径。0.3.0 之后宿主会自动创建
-  日志所在目录；如果你看到的是更早的构建，显式传 `--console-log 已有目录/serial.log`，或先建好目录。
-  注意这条错误只会让 `start` 报 rc=7 并留下 `<instance>.start.log`，里面才有真正的原因。
+- `file serial initialization failed for console log <路径>`：文件控制台打不开那个路径，**并且**连备用的
+  `<路径>.<pid>` 也打不开。0.3.0 之后宿主会自动创建日志所在目录；请求的日志被系统暂时握着（上一轮刚停下）
+  时不会失败，而是把这一轮写到带 pid 的兄弟文件并说明。更早的构建里，显式传 `--console-log 已有目录/serial.log`
+  或先建好目录。这条错误只会让 `start` 报 rc=7 并留下 `<instance>.start.log`，里面有 OS 的错误码。
 - `bin_objcopy` 未定义：重新运行最新 `build-rvvm.sh`；脚本必须构建完整对象集合并检查 `elf_load` 已归档。
 - 工作盘退出码 5：另一个实例仍持有排他锁。不要删除锁文件。
 - Windows 宿主需要 NTFS 和可用 JIT 内存。Linux/Wine 结果不等于真实 Win7。
