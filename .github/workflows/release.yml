@@ -92,21 +92,32 @@ jobs:
           cp dist/agent-vm.exe dist/agent-vm.imports.txt release/
           cp docs/VERIFICATION.md release/VERIFICATION.md
           git archive --format=tar.gz --prefix="win7-rvvm-agent-sandbox-${VERSION}/" -o "release/win7-rvvm-agent-sandbox-${VERSION}-source.tar.gz" HEAD
-          cat > release/RELEASE_NOTES.md <<'EOF'
-          # Development release
+          # 发布说明直接取 CHANGELOG 最新那一节，不手抄第二遍（两份会漂移）。
+          # 后面接一段固定的"验证到什么程度"，那段不随版本变，且必须说实话。
+          { echo "# Release $VERSION"
+            echo
+            awk '/^## /{n++} n==1{print} n==2{exit}' CHANGELOG.md
+            cat <<'NOTES_EOF'
 
-          A simple user-mode-NAT VM with native OpenSSH/SFTP and transparent TCP/UDP service publishing.
-          No management SSH client, agent task protocol, archive file protocol or guest directory policy.
+          ---
 
-          Included: Win7 x64 PE, source archive, PE import report, SHA-256 checks and the verification
-          report. The functional gates - end-to-end start, host port publishing, native SSH/SFTP, the
-          offline toolchain, cross-compilation audited for Win7-available imports, discard-backed space
-          reclaim, guest reboot, backup/restore and repeated start/stop - were executed against real
-          RVVM guests on a Windows 10/11 host. Building and importing the PE targets Windows 7 SP1
-          x64, but real-Win7 interaction has not been verified; see VERIFICATION.md for exactly which
-          gates ran and what is still open.
-          License: GPL-3.0-only for project code; third-party notices and build inputs are included.
-          EOF
+          **Assets:** the Windows 7 x64 PE, its import report, the source archive, SHA-256 checks
+          for every file, and VERIFICATION.md.
+
+          **How far this is verified.** Every gate named above ran against a real RVVM guest on a
+          Windows 10/11 host with a WSL2 build chain: end-to-end start and graceful shutdown, host
+          port publishing, native SSH/SFTP, the offline toolchain and both cross-compilation routes
+          (Windows targets audited for Win7-available imports), discard-backed space reclaim,
+          guest-initiated reboot, backup/verify/restore and repeated start/stop. The PE is built and
+          imported against Windows 7 SP1 x64 (subsystem version, a six-DLL import table, and a Wine
+          win7 smoke gate in CI), but **interaction on a real Windows 7 SP1 machine has not been
+          verified** - the development host is Windows 10/11. Exact numbers, failed checks and their
+          analysis are in VERIFICATION.md rather than in this note.
+
+          License: GPL-3.0-only for project code; third-party notices and build inputs are in the
+          source archive.
+          NOTES_EOF
+          } > release/RELEASE_NOTES.md
           (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
       - if: steps.check.outputs.exists == 'false'
         name: Publish tag and release
