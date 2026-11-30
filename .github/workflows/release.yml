@@ -82,8 +82,13 @@ jobs:
           A simple user-mode-NAT VM with native OpenSSH/SFTP and transparent TCP/UDP service publishing.
           No management SSH client, agent task protocol, archive file protocol or guest directory policy.
 
-          Included: Win7 x64 PE, source archive, PE import report, SHA-256 checks and actual verification evidence.
-          This is not a claim of stable real-Win7 support. See VERIFICATION.md for the exact gates executed.
+          Included: Win7 x64 PE, source archive, PE import report, SHA-256 checks and the verification
+          report. The functional gates - end-to-end start, host port publishing, native SSH/SFTP, the
+          offline toolchain, cross-compilation audited for Win7-available imports, discard-backed space
+          reclaim, guest reboot, backup/restore and repeated start/stop - were executed against real
+          RVVM guests on a Windows 10/11 host. Building and importing the PE targets Windows 7 SP1
+          x64, but real-Win7 interaction has not been verified; see VERIFICATION.md for exactly which
+          gates ran and what is still open.
           License: GPL-3.0-only for project code; third-party notices and build inputs are included.
           EOF
           (cd release && find . -maxdepth 1 -type f ! -name SHA256SUMS -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS)
