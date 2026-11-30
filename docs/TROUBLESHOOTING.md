@@ -49,8 +49,14 @@
 报退出码 5（Busy）。实测里见过三个这样的进程存活了近 10 小时、累计 CPU 3.3 万秒。
 
 如果还是看到一个杀不掉、CPU 恒定的 `agent-vm.exe`，那是另一种情况：**来宾停在 U-Boot
-`Hit any key to stop autoboot`**，从未继续引导（所以内存不涨、CPU 满）。它同样占着锁；只能等它自己退出或重启机器。
-避免办法是结束 VM 只用 `agent-vm stop`，不要用 `taskkill`，并且一次只跑一个 VM。
+`Hit any key to stop autoboot`**，从未继续引导（所以内存不涨、CPU 满）。它同样占着锁。
+
+这类进程的真实代价（2026-11-30 实测）：一次长时间验证里攒下 5 个这样的进程，每个稳定占满一个核
+（10 秒墙钟 = 10 秒 CPU），累计 5.8 万 CPU 秒，在一台 12 核宿主上相当于常驻少掉 5 个核——
+同一批测试的"启动到就绪"因此从 13-16 秒变成 20-22 秒。`taskkill /F` 与 `Stop-Process -Force`
+都会报告成功或"没有此进程的实例正在运行"，但进程仍在：**只有注销/重启机器能清掉**。
+所以：结束 VM 只用 `agent-vm stop`，不要用 `taskkill`，一次只跑一个 VM；
+0.3.0 之后 `stop` 会等进程被系统回收，实测连续 20 次启停之后残留数为 0。
 
 脚本里尤其不要用 `taskkill /IM agent-vm.exe /F`：它按映像名杀，会连带杀掉**别的**脚本刚启动的后台 VM，
 表现就是 `start` 报"background VM exited during startup: exit code 1"、串口停在 autoboot 处截断——
