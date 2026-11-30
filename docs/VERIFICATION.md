@@ -157,11 +157,14 @@ threading.Thread(...)     # 永远到不了
 
 - 来宾里 `/sbin/reboot` 之后，串口依次是 `Sent SIGKILL to all processes` → `Requesting system reboot`
   → `r8169 eth0: Link is Down` → **`reboot: Restarting system`，然后没有任何第二次引导**（整份串口日志里
-  `Linux version` 只出现一次）。
-- 宿主侧的 `agent-vm.exe` 进程直接消失（实例记录里记的 pid 已不存在），**而且没来得及清理实例记录与磁盘锁**：
+  `Linux version` 只出现一次，日志文件之后再没有增长）。
+- **宿主的 VM 进程并没有退出，而是留在那里占着锁**：实例记录里的 pid 对应的 `agent-vm-new.exe` 进程仍然活着
+  （工作集 163 MB，创建时间与那次 `start` 一致），实例记录和磁盘锁都在。于是
   `health`/`stop` 变成 `instance … is stale or still booting; no live private control channel`（rc=7），
-  下一次 `start` 会先看到 Busy。这说明进程是异常终止（不是我们任何返回路径——正常返回会删除实例记录），
-  与"关机后进程卡在退出路径"是两种不同的表现。
+  下一次 `start` 报 Busy(退出码 5)，`rm` 那张工作盘报 sharing violation（os error 32）。
+- 也就是说：复位让**来宾不再前进**，而宿主没有任何"重新进入事件循环"或"检测到复位后重启机器"的逻辑；
+  唯一能让它结束的办法是强杀进程——而强杀又会落到上一节那个"结束不掉"的问题里。两个缺陷叠加起来，
+  `reboot` 目前是不可用的路径。
 - 上游钉住的 RVVM 源码里，syscon 的 `SYSCON_RESET` 走 `rvvm_reset_machine(machine, true)`，头文件写
   "Reset the machine (Continues running if it was powered)"，同时 `rvvm_run_eventloop()` 的说明是
   "returns when any machine is paused or powered off"——也就是说复位很可能让事件循环返回，

@@ -56,8 +56,9 @@ agent-vm.exe start --disk-size-gib 32
 - 已有 VM：双击 exe 直接附加当前 root SSH，不启动第二台 VM。
 - 退出 shell、关闭 SSH 或关闭窗口：只断开控制台，后台 VM 继续运行。
 - 在来宾执行 `poweroff`：正常同步并关闭后台 VM，控制台随后退出。
-- 在来宾执行 `reboot`：**当前不支持**——实测来宾停在 `reboot: Restarting system` 后不会再引导，后台 VM 进程会结束。
-  要重启就用 `agent-vm stop` 然后再 `agent-vm start`（这两步是实测通过的）。缺陷与排查入口见 `docs/VERIFICATION.md`。
+- 在来宾执行 `reboot`：**当前不支持**——来宾停在 `reboot: Restarting system` 之后不再引导，而后台 VM 进程还占着
+  磁盘与全局锁，`stop` 也够不到它。要重启就用 `agent-vm stop` 然后再 `agent-vm start`（这两步实测通过）。
+  缺陷与排查入口见 `docs/VERIFICATION.md`。
 - 一个全局锁加工作盘锁禁止两个 VM 同时运行；锁文件由 OS 管理，不能删除来“解决占用”。
 
 强杀宿主后，OS 自动释放锁，下次启动会识别陈旧实例记录并重建控制通道。同步磁盘写入、ext4 journal、原子状态文件用于尽量恢复；无法挽回强杀时未落盘的数据，不能承诺零损坏。

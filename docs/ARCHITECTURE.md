@@ -80,9 +80,10 @@ RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿
 
 RVVM 上游把 `poweroff` 与 `reboot` 都交给 `rvvm_reset_machine()`：`poweroff` 是 `reset=false`，`reboot` 是
 `reset=true`（头文件称"Continues running if it was powered"），而 `rvvm_run_eventloop()` 的约定是
-"returns when any machine is paused or powered off"。**实测（0.3.0）来宾发起的 `reboot` 会让我们的宿主进程结束，
-没有第二次引导**：我们既没有在事件循环返回后重新进入它，也没能确认复位路径里的哪个设备崩了
-（实例记录都没被清理，说明不是正常返回）。所以现在控制台的重连路径只覆盖 `stop`/`start`，
+"returns when any machine is paused or powered off"。**实测（0.3.0）来宾发起 `reboot` 之后没有第二次引导**：
+来宾停在 `reboot: Restarting system`，而我们的宿主进程仍然活着、仍然占着磁盘锁与全局锁，控制通道也够不到它
+（实例记录还在，`health`/`stop` 报 stale）。也就是说复位之后机器不再前进，而我们既没有"重新进入事件循环"
+也没有"检测到复位请求后重启机器"的处理。所以现在可用路径只有 `stop`/`start`，
 `reboot` 记为未实现，见 `docs/VERIFICATION.md`。
 
 实例记录包含 PID 和控制端口但需真实健康检查；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。

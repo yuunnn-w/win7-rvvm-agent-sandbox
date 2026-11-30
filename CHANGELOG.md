@@ -62,8 +62,8 @@
   `tests/test_guest.py` 加了一条断言"效果"而不是"应答"的回归测试（关机命令可用 `AGENT_CONTROL_POWEROFF`
   替换成桩，测试不会真关机）。同时更正早期记录：那次 `stopped=true`、220 秒的"优雅关机成功"用这份代码
   不可能发生，当时前后另有直接在来宾里执行 `/sbin/poweroff` 的调试脚本在跑，见 `docs/VERIFICATION.md`。
-- **新发现的缺陷，本轮未修（记为已知限制）**：来宾里执行 `reboot` 会让宿主 VM 进程结束，而且没有第二次引导
-  （串口停在 `reboot: Restarting system`，实例记录都没来得及清理）。上游把 `reboot` 也走
+- **新发现的缺陷，本轮未修（记为已知限制）**：来宾里执行 `reboot` 之后没有第二次引导（串口停在
+  `reboot: Restarting system`），而宿主 VM 进程仍然活着、仍然占着磁盘锁与全局锁，`stop` 已经够不到来宾。上游把 `reboot` 也走
   `rvvm_reset_machine(machine, true)`，而 `rvvm_run_eventloop()` 的约定是"任何机器 paused/powered off 就返回"——
   我们的宿主没有"返回后重新进入事件循环"的逻辑，且异常终止说明更可能是复位路径里某个设备崩了。
   现在可用路径是 `agent-vm stop` 再 `agent-vm start`（实测正常）。README / OPERATIONS / ARCHITECTURE /
