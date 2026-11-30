@@ -11,6 +11,8 @@
 #include <errno.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <unistd.h>
 #endif
 #include <rvvm/rvvm.h>
 #include <rvvm/rvvm_board.h>
@@ -109,6 +111,15 @@ static unsigned agent_open_error(void)
 #endif
 }
 
+static unsigned agent_process_id(void)
+{
+#ifdef _WIN32
+    return (unsigned)GetCurrentProcessId();
+#else
+    return (unsigned)getpid();
+#endif
+}
+
 static bool agent_file_missing(unsigned error)
 {
 #ifdef _WIN32
@@ -148,9 +159,23 @@ bool agent_serial_file_init(rvvm_machine_t *vm, const char *path, uint64_t limit
         sleep_ms(500);
     }
     if (!serial->file) {
-        // RVVM only names a sharing violation here, and that is not what the matrix hit. Without
-        // the OS code every failed open looks the same, which is how this stayed unfixed for
-        // three rounds.
+        // A diagnostic sink must never be the reason a VM refuses to start. The requested path can
+        // still be held by the OS a few seconds after the previous process is gone (the bounded
+        // retry above does not always outlast it), so fall back to a sibling named by pid — and say
+        // loudly where the console actually went.
+        char alternate[512];
+        if (snprintf(alternate, sizeof(alternate), "%s.%u", path, agent_process_id()) <
+            (int)sizeof(alternate)) {
+            serial->file = rvopen(alternate, RVFILE_RW | RVFILE_CREAT);
+            if (serial->file) {
+                rvvm_warn("Serial log %s is unavailable (OS error %u); this run writes %s instead",
+                          path, last_error, alternate);
+            }
+        }
+    }
+    if (!serial->file) {
+        // RVVM only names a sharing violation, and that is not what the matrix hit. Without the OS
+        // code every failed open looks the same, which is how this stayed unfixed for three rounds.
         rvvm_error("Cannot open serial log %s: open failed with OS error %u after %d attempts",
                    path, last_error, attempts);
         free(serial);
