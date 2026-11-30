@@ -214,7 +214,23 @@ fn last_line(path: &Path) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::explain_exit;
+    use super::{disk_path, explain_exit, ports_path};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn a_default_record_names_its_disk_a_custom_one_does_not() {
+        assert_eq!(
+            disk_path(Path::new("work/vm.img.instance.json")),
+            Some(PathBuf::from("work/vm.img"))
+        );
+        // An explicit --instance-file says nothing about the disk; stop must still succeed.
+        assert_eq!(disk_path(Path::new("work/custom.json")), None);
+        assert_eq!(disk_path(Path::new("custom")), None);
+        assert_eq!(
+            ports_path(Path::new("work/custom.json")),
+            PathBuf::from("work/custom.json.ports.json")
+        );
+    }
 
     #[test]
     fn exit_codes_are_named_the_way_the_manual_documents_them() {

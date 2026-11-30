@@ -399,19 +399,16 @@ fn stop_command(cursor: &mut Cursor) -> Result<i32> {
     // caller that starts the same disk immediately can still hit "Busy" or a serial log held by
     // the dying VM. Waiting for the work-disk lock to come back makes `stop` mean "the disk is
     // free", which is what every caller assumes next.
-    let disk = instance::disk_path(&path).ok_or_else(|| {
-        Error::new(
-            ErrorCode::Io,
-            format!("cannot derive the work disk from {}", path.display()),
-        )
-    })?;
-    let released = wait_for_disk_release(&disk, std::time::Duration::from_secs(30));
     println!("stopped=true\npid={}", target.pid);
-    if !released {
-        eprintln!(
-            "agent-vm: the work disk is still held by the stopped process; wait for it to be \
-             reclaimed before starting this disk again"
-        );
+    // Only derivable when the record follows the default `<disk>.instance.json` naming; with an
+    // explicit `--instance-file` we cannot know the disk, and that must not fail the stop.
+    if let Some(disk) = instance::disk_path(&path) {
+        if !wait_for_disk_release(&disk, std::time::Duration::from_secs(30)) {
+            eprintln!(
+                "agent-vm: the work disk is still held by the stopped process; wait for it to be \
+                 reclaimed before starting this disk again"
+            );
+        }
     }
     Ok(0)
 }
