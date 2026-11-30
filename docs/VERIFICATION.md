@@ -183,6 +183,15 @@ threading.Thread(...)     # 永远到不了
 （映像名正好是 `agent-vm.exe`，本轮用的是 `agent-vm-new.exe`），本轮 20 次启停没有新增残留。
 
 
+### 扩容闭环（`--disk-size-gib 24`，最终交付物）
+
+`create --image agent-template.img --disk work-r7/w.img --disk-size-gib 24` → 宿主打印
+`expanded raw disk from 16 to 24 GiB; native guest growpart/resize2fs runs at boot`；启动时**必须同时**给
+`start --disk-size-gib 24`（容量是配置，不从文件大小猜——这正是设计里的"拒绝缩小/不自动放大"）。
+来宾内实测：`/dev/root 24G 11G 14G 43% /`，`health` 返回 `disk_free_bytes=14,618,275,840`（≈13.6 GiB），
+根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
+在新模板上端到端成立。
+
 ### 未通过：来宾发起的 `reboot` 不会二次引导
 
 单独一轮（无并发、干净工作盘 `work-reboot`，PE `789eebf3…` + 模板 `bdf031f4…`）：
