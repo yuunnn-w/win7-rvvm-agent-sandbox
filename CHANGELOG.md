@@ -19,6 +19,10 @@
   Lua（luarocks + cjson/lpeg/posix/lsqlite3/busted）、Perl（DBI/JSON/LWP/Mojolicious/YAML/Test::More）；
   跨语言工具（`gh`、pre-commit、shfmt、yamllint、check-jsonschema、datamash、exiftool、
   include-what-you-use、gcovr、lcov、uncrustify、astyle、cmake-extras、sqlite-analyzer）。
+- **PHP 整层统一到 8.5（实测出来的不一致）**：清单原本给 `php84` 装扩展，但 `phpunit` 依赖虚拟包 `php`，
+  在 3.24 上解析到 8.5 —— 来宾里实测 `php -v` = PHP 8.5.13，而 mbstring/intl/redis/xdebug 只装在 8.4 上，
+  默认解释器其实是个空壳。现在整层换成 `php85*`（23 个扩展/子包，`php85 -m` 与 `php -m` 同一套），
+  并把验收项改成对 `php -m` 逐项要求，缺一个就 FAIL。
 - **Node 前端栈分两层**（Alpine 不打包这些）：`image/agent-npm-packages.txt` 的 9 个全局 CLI 装到
   `/usr/local`（eslint 10.16.0、prettier 3.10.1、**typescript 7.0.2**、vite 7.3.8、tsx、nodemon、c8、
   npm-check-updates、http-server），`image/agent-npm-offline.txt` 的 53 个前端库（react/react-dom 19.3.1、

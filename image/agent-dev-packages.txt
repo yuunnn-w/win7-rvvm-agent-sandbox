@@ -230,9 +230,11 @@ pnpm
 yarn
 ruby
 ruby-dev
-# Alpine 3.24 把 CLI 直接放在 php84 包里（3.21 时代的 phpNN-cli 已不存在）
-php84
-php84-dev
+# Alpine 3.24 把 CLI 直接放在 phpNN 包里（3.21 时代的 phpNN-cli 已不存在）。
+# 整层用同一个大版本：phpunit 依赖虚拟包 php，在 3.24 上解析到 php85；只给 php85 装扩展的话
+# 默认解释器就是空壳。0.4.0 第一次构建正是这样，实测来宾里 `php -v` = 8.5.13 而 mbstring 在 8.4 上。
+php85
+php85-dev
 composer
 openjdk21-jdk
 maven
@@ -372,27 +374,27 @@ ruby-pg
 ruby-sqlite3
 ruby-concurrent-ruby
 ruby-libs
-php84-mbstring
-php84-intl
-php84-gd
-php84-mysqli
-php84-pdo_mysql
-php84-pdo_pgsql
-php84-pdo_sqlite
-php84-pgsql
-php84-zip
-php84-xml
-php84-curl
-php84-sqlite3
-php84-bcmath
-php84-gmp
-php84-tidy
-php84-xsl
-php84-soap
-php84-pecl-redis
-php84-pecl-xdebug
-php84-pecl-apcu
-php84-pecl-igbinary
+php85-mbstring
+php85-intl
+php85-gd
+php85-mysqli
+php85-pdo_mysql
+php85-pdo_pgsql
+php85-pdo_sqlite
+php85-pgsql
+php85-zip
+php85-xml
+php85-curl
+php85-sqlite3
+php85-bcmath
+php85-gmp
+php85-tidy
+php85-xsl
+php85-soap
+php85-pecl-redis
+php85-pecl-xdebug
+php85-pecl-apcu
+php85-pecl-igbinary
 phpunit
 luarocks
 lua5.4-cjson

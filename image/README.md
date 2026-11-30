@@ -61,7 +61,7 @@ Python（科学栈 scipy/matplotlib/sklearn/statsmodels/sympy/networkx/opencv/pi
 Web 与 DB 栈 django/fastapi/uvicorn/sqlalchemy/psycopg/redis/celery/httpx/pydantic/boto3、
 开发工具 mypy/black/isort/flake8/pylint/pytest 插件/hypothesis/tox/ipython、文档 sphinx/mkdocs、打包 poetry/twine/flit）、
 Node（npm/typescript 7/pnpm/yarn/esbuild + 全局 CLI 与可离线安装的前端库）、Ruby（bundler/rspec/nokogiri/pg/sqlite3）、
-PHP 8.4 扩展与 phpunit、Lua（luarocks + 常用模块）、Perl（DBI/JSON/LWP/Mojolicious/YAML）、Tcl/Pike、
+PHP 8.5 与常用扩展、phpunit、Lua（luarocks + 常用模块）、Perl（DBI/JSON/LWP/Mojolicious/YAML）、Tcl/Pike、
 Java 21 + Maven + Gradle、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2
 ——服务只安装不 `enable`，开机不启动，不增加常驻进程。
 
