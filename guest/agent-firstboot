@@ -24,9 +24,12 @@ start() {
             fallocate -l "${mib}M" /swapfile ||
                 dd if=/dev/zero of=/swapfile bs=1M count="$mib" status=none
             chmod 600 /swapfile
-            mkswap /swapfile >/dev/null 2>&1 &&
-                swapon /swapfile 2>/dev/null ||
+            mkswap /swapfile >/dev/null 2>&1 ||
                 ewarn "swap file creation failed; continuing without swap"
         fi
     fi
+    # Enabling is a separate step, and it has to run on *every* boot: the file already exists after
+    # the first one, and this image does not ship a swap-utils boot script that reads fstab. Verified
+    # the hard way — on the second boot of the same disk `free -m` reported no swap at all.
+    swapon -a 2>/dev/null
 }
