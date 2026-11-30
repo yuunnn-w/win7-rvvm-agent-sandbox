@@ -551,6 +551,28 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 能力检查里这条检查现在会把输出写进 `$D/nft.out` 并原样打印，不再用 `2>/dev/null` 吞掉原因。
 
 
+### 发布：v0.3.1（正式）
+
+- tag `v0.3.1`（附注标签）在 **`cfdad44`**；`release.yml` 手动触发 + `-f prerelease=false`，GitHub 上
+  **`isPrerelease=false`**。
+- 第一次运行**失败在 CI 自己的环境上**，不是产品：`Install build tools and Wine` 这一步 apt 取
+  `libwine`/`wine64`/`libxkbregistry0` 时 Ubuntu 镜像返回 `503 Service Unavailable` / `Connection failed`。
+  直接重跑失败的那个 job 就成功了（1 分 23 秒，run `46428094941` conclusion=success）。为了让下一次不被镜像
+  抖动绊住，main 上随后加了 `Acquire::Retries=5` + 最多三次尝试 + 明确的 `command -v wine winecfg`
+  （这个加固不在被发布的 tag 里，属于发布后的提交）。
+- 资产（下载后 `sha256sum -c SHA256SUMS` → **五项全部 OK**，副本在工作区 `test/release-assets/`）：
+  `agent-vm.exe` 5,549,568 字节（`fb337800e236ee159ab8005e779979cdacb5255d0aadf0331569aba84e12c42a`）、
+  `agent-vm.imports.txt`、`VERIFICATION.md`（62,567 字节，就是本报告）、`RELEASE_NOTES.md`、
+  `win7-rvvm-agent-sandbox-0.3.1-source.tar.gz`、`SHA256SUMS`。
+- 对**发布出来的**二进制做过的检查：在本机 Windows 上 `agent-vm.exe --version` 输出
+  `agent-vm 0.3.1` / `rvvm=abb3ace…` / `features=rvvm,native-ssh-sftp,transparent-tcp-udp`；
+  导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`，没有 `ucrt/vcruntime/libgcc_s/libstdc++`，
+  没有被禁的 Win8+ API。
+- 差别照旧要说清楚：本轮所有功能实测对应的本地 PE 是 `3434c409…`（5,549,056 字节，HEAD `7e2dbd6`）；
+  tag 之后只有文档提交，CI 从 tag 构出的 PE 与本地那份字节不同（环境与版本串之外无代码差别）。
+- tag 停在 `cfdad44`，`main` 在它之后只有文档/CI 加固类提交。发布物里的这份报告因此不含对它自己的这段记录。
+- 发布说明里保留的那句话仍然成立：**真实 Win7 SP1 上的交互未验证**。
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。

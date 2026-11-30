@@ -38,7 +38,23 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then echo 'exists=true' >> "$GITHUB_OUTPUT"; else echo 'exists=false' >> "$GITHUB_OUTPUT"; fi
       - if: steps.check.outputs.exists == 'false'
         name: Install build tools and Wine
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends curl ca-certificates cmake ninja-build make patch wine wine64 && command -v wine winecfg
+        # Ubuntu mirrors answer 503/connection-reset sometimes; a release should not fail because of
+        # one such hiccup mid-download. Acquire::Retries handles the fetch, the loop covers a whole
+        # apt run, and the explicit `command -v` keeps the failure message about Wine (not a mystery).
+        run: |
+          sudo apt-get update
+          ok=0
+          for attempt in 1 2 3; do
+              if sudo apt-get install -y --no-install-recommends -o Acquire::Retries=5 -o Acquire::http::Timeout=30 \
+                   curl ca-certificates cmake ninja-build make patch wine wine64; then
+                  ok=1; break
+              fi
+              echo "apt-get attempt $attempt failed; retrying"
+              sudo apt-get update
+              sleep 20
+          done
+          test "$ok" = 1
+          command -v wine winecfg
       - if: steps.check.outputs.exists == 'false'
         name: Install pinned Rust
         run: rustup toolchain install nightly-2026-11-28 --profile minimal --component rust-src
