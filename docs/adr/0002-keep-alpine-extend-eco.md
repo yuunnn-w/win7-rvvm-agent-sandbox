@@ -24,8 +24,13 @@
   需要 Debian 生态的部分（glibc 交叉链、deb 包）通过 chroot 拿到，只有磁盘代价。
 - **换 musl → glibc 只为跑某几个二进制**：`gcompat` 与 chroot 已覆盖，代价不划算。
 - 已知能力边界（Alpine 3.24 与 edge 的 riscv64 都没有）：`mingw-w64`、`wine`、
-  `dotnet`、`zig`、`bun`、`deno`、`julia`、`shellcheck`、`pandoc`、`yq`、`newlib`、
-  `arm-none-eabi-gcc`。这些要么由 chroot/sysroot 提供，要么明确不做（见 0005）。
+  `dotnet`、`zig`、`bun`、`deno`、`julia`、`shellcheck`、`pandoc`、`tokei`、`kotlin`/`scala`、
+  `newlib`、`arm-none-eabi-gcc`。这些要么由 chroot/sysroot 提供，要么明确不做（见 0005）。
+  更正一条：`yq` 其实有（`yq-go` / `yq-python`），本轮已装 `yq-go`。
+- 同架构但不是所有"最新"都能用：`vite` 8 换用 rolldown，npm 上没有
+  `linux-riscv64-musl` 的原生绑定，来宾里启动即报 `Cannot find native binding`；`next`/`nuxt`
+  要 swc 的原生二进制，`electron` 要它自己 CDN 上的构建，都不给 riscv64。所以前端那一层
+  钉在可用的版本上（`image/agent-npm-offline.txt` 的注释里写明了原因与实测）。
 
 ## 验证方式
 

@@ -15,7 +15,7 @@ const HELP: &str = r#"agent-vm — a simple transparent riscv64 Linux VM
 
 NO-ARGUMENT USE:
   agent-vm reads agent-vm.ini beside the executable. On first launch it writes
-  the file (2 CPUs, 2048 MiB, 16 GiB) and exits without starting a VM.
+  the file (2 CPUs, 2048 MiB, 24 GiB) and exits without starting a VM.
   Fill [paths] image to create a VM, or disk to boot an existing disk.
   Existing disk wins when both are set. A missing disk is created from image.
 
@@ -36,7 +36,7 @@ COMMANDS:
   agent-vm verify --backup FILE --sha256 HEX
 
 PRECEDENCE:
-  Explicit command-line hardware > agent-vm.ini > built-in 2 CPU / 2 GiB / 16 GiB.
+  Explicit command-line hardware > agent-vm.ini > built-in 2 CPU / 2 GiB / 24 GiB.
   Hardware is not hidden inside disk files. Config paths are relative to the
   config file; command-line paths are relative to the current directory.
   Config disk_size_gib only sizes new disks. Explicit --disk-size-gib expands

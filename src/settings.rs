@@ -22,7 +22,10 @@ impl Default for Hardware {
         Self {
             cpus: 2,
             memory_mib: 2048,
-            disk_size_gib: 16,
+            // The template decides this: its filesystem must still pass the 120% boot check after
+            // the guest adds its swapfile. The 2009-package development image uses ~12.4 GiB, so
+            // 16 GiB is no longer a size that can be booted at all — see docs/adr/0006.
+            disk_size_gib: 24,
             // Twice RVVM's default: the measured cost of a full code cache is silent, it just
             // becomes an interpreter. 64 MiB is the value worth raising to for big Rust/C++ builds.
             jit_cache_mib: 32,
@@ -59,7 +62,7 @@ const DEFAULT_CONFIG: &str = r#"# agent-vm.ini — paths are relative to this fi
 [vm]
 cpus = 2
 memory_mib = 2048
-disk_size_gib = 16
+disk_size_gib = 24
 # rvJIT code cache per vCPU, in MiB (host memory, allocated committed). 0 keeps RVVM's 16 MiB.
 # Raise it to 64 for large Rust/C++ builds in the guest; a full cache is not an error, it just
 # silently falls back to the interpreter.

@@ -2,7 +2,7 @@
 
 在 Windows 7 SP1 x64 上用 `agent-vm.exe` 启动持久化的 riscv64 Alpine Linux。它是一台尽量接近普通 Linux 主机的虚拟机，不是任务执行或文件同步框架。
 
-> 当前为 **0.3.1**（0.3.0 的正式 release 之后：来宾网络能力补齐）。功能门禁（端到端启动、宿主端口发布、原生 SSH/SFTP、离线工具链与两条交叉编译路径、
+> 当前为 **0.4.0**（0.3.1 之后：各语言生态一次装全 + 默认工作盘 24 GiB）。功能门禁（端到端启动、宿主端口发布、原生 SSH/SFTP、离线工具链与两条交叉编译路径、
 > `discard` 空间回收、来宾 `reboot`、备份/恢复、连续启停、Wine win7 冒烟）都在真实 RVVM 来宾上跑过，
 > 环境是 Windows 10/11 宿主 + WSL2 构建链。**唯一没有做的是真实 Win7 SP1 机器上的交互**——
 > PE 的子系统版本与导入表按 Win7 钉死，但那不等于真机验收。每一项的证据与数字见 `docs/VERIFICATION.md`。
@@ -39,7 +39,7 @@ disk_size_gib = 8
 ## 2. 硬件配置
 
 ```text
-显式命令行 > agent-vm.ini > 内置默认值（2 vCPU、2048 MiB、16 GiB）
+显式命令行 > agent-vm.ini > 内置默认值（2 vCPU、2048 MiB、24 GiB）
 ```
 
 例如：

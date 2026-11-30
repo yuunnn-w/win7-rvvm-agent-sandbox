@@ -73,7 +73,7 @@ python3 image/preseed-rustup.py "$ROOTFS"        # AGENT_RUST_DIST 可指向 htt
 `image/build-x86-linux-sysroot.sh` 的 `AGENT_ALPINE_X86_MIRROR`／`AGENT_DEBIAN_MIRROR`
 都可以指向国内镜像，归档一律按 SHA-256 或包索引校验。
 
-公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 16 GiB。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
+公钥和密码哈希参数均可选。提供哈希可启用相应账户的密码认证；提供公钥可启用密钥认证。默认模板大小为 24 GiB（见 `docs/adr/0006`）。模板生成器使用 GPT，安装 OpenSSH、SFTP、控制代理和原生扩容工具，删除历史主机密钥，由每个克隆首次启动生成新主机密钥。工作盘只保存操作系统，不保存 CPU／内存等隐藏硬件元数据。
 
 OpenSSH 自带 SFTP subsystem，不安装 agent 文件传输服务。
 

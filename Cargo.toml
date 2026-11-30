@@ -1,6 +1,6 @@
 [package]
 name = "agent-vm"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.85"
 description = "Offline riscv64 Linux agent development sandbox for Windows 7 SP1 x64"

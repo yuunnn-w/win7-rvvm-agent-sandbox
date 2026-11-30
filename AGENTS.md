@@ -32,7 +32,7 @@
 ```text
 src/cli.rs              CLI 与实例／磁盘命令
 src/config.rs           网络开关、硬件、控制台和实例路径
-src/settings.rs         exe 同目录 agent-vm.ini、默认 2 vCPU/2 GiB/16 GiB
+src/settings.rs         exe 同目录 agent-vm.ini、默认 2 vCPU/2 GiB/24 GiB
 src/control.rs          本地控制／隧道帧
 src/json.rs             无依赖 JSON
 src/publisher.rs        服务发现后的宿主 TCP/UDP 发布器
