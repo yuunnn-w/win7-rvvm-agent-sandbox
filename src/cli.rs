@@ -359,9 +359,6 @@ fn run_arguments(config: &RunConfig) -> Vec<OsString> {
         "--jit-cache-mib",
         config.hardware.jit_cache_mib.to_string().into(),
     );
-    if config.hardware.disk_writeback {
-        arguments.push("--disk-writeback".into());
-    }
     if let Some(size) = config.expand_disk {
         option("--disk-size-gib", size.to_string().into());
     }
@@ -371,6 +368,11 @@ fn run_arguments(config: &RunConfig) -> Vec<OsString> {
     );
     if config.ephemeral {
         arguments.push("--ephemeral".into());
+    }
+    if config.hardware.disk_writeback {
+        // Flags are pushed after the last `option(...)` call: `option` holds the mutable borrow
+        // of `arguments`, so touching the vector in the middle of the list is a borrow error.
+        arguments.push("--disk-writeback".into());
     }
     arguments
 }
