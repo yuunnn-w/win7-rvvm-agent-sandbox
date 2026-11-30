@@ -461,10 +461,10 @@ fn firmware_image() -> Result<Option<PathBuf>> {
     for path in candidates {
         if let Ok(metadata) = std::fs::metadata(&path) {
             // A same-length leftover is only reusable if it is this exact image.
-            if metadata.len() == FIRMWARE.len() as u64 {
-                if std::fs::read(&path).is_ok_and(|bytes| bytes == FIRMWARE) {
-                    return Ok(Some(path));
-                }
+            if metadata.len() == FIRMWARE.len() as u64
+                && std::fs::read(&path).is_ok_and(|bytes| bytes == FIRMWARE)
+            {
+                return Ok(Some(path));
             }
         }
         if let Some(parent) = path.parent() {
