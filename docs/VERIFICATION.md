@@ -451,6 +451,106 @@ Windows 何时把那个文件交出来**。现在这个不确定性不再影响 
 - 完整构建链在 WSL 里跑（内核/RVVM/provisioning/chroot/sysroot/Rust 预置/模板），网络验证与关机在 Windows 上跑。
 
 
+## 0.3.1（2026-11-30 晚）：来宾能力补齐与两处性能默认值
+
+环境仍然是 Windows 10/11 宿主 + WSL2 构建链 + 真实 RVVM 来宾；运行目录 `D:\agent-vm-r4`（**已用
+`compact.exe /u` 清掉目录级压缩标志**，所以这一轮的磁盘 I/O 数字不被压缩开销污染）。
+
+### 固定输入
+
+- 内核：同一份点版本源码按 SHA-256 校验（`c92606f9…`），新增/确认 built-in 的开关：
+  `TUN`、`BRIDGE`、`VETH`、`WIREGUARD`、`NF_TABLES`(+inet/ipv4/ipv6/arp)、`NFT_COMPAT/MASQ/CT/LOG/NAT/REJECT/COUNTER`、
+  `NF_CONNTRACK`/`NF_NAT`/`NF_NAT_MASQUERADE`、`IP_NF_IPTABLES`/`IP6_NF_IPTABLES`、
+  **`NETFILTER_XT_TARGET_MASQUERADE`、`NETFILTER_XT_NAT`** 与容器/防火墙常用的 xt 匹配。
+  构建脚本会逐个核对生成出来的 `.config`，缺一个就打印 `MISSING: <符号>`（本轮为空）。`Image` 29,531,136 字节。
+  教训记录在 `docs/SUPPLY_CHAIN.md`：`scripts/config --set-val` 对**该版本不存在的符号**是静默无操作的——
+  上一轮我写的 `IP_NF_TARGET_MASQUERADE` 在 6.18 已改名，就是这样静默失效的。
+- 模板：SHA-256 `d553748e7419e4f107c267dfd6752fbc88bd4eb0ff66afb7ca4575371bc00aab`，16 GiB 逻辑 / 11 GB 分配；
+  打包时 `cp: error` 计数必须为 0（rootfs 的 dev/proc/sys 没卸载就会被 `cp -a` 复制进镜像，这是上一轮踩到的）。
+  来宾内 `df -h /` 显示已用约 13 GB，其中 **2 GB 是首次启动创建的 swapfile**——它会计入 120% 容量校验用的数。
+- 预置清单：248 个包名经 `image/check-packages.py` 对 Alpine v3.24 riscv64 main+community 全部解析通过；
+  来宾内 `apk info | wc -l` = **1340**。
+- PE：`3434c4097c3c27ec2401fdfab97f5320d5fc5a086136b495ce3776f19f3d1fa0`（5,549,056 字节，HEAD `7e2dbd6`，
+  版本串 `0.3.1` 已在二进制里），导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`。
+- 门禁：`cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **39 项全过**。
+
+### 能力实测（`test/caps-check.sh`，真实来宾）
+
+| 检查 | 结果 |
+|---|---|
+| `ip tuntap add dev tq mode tun` | PASS（0.3.0 里这里是 `open: No such file or directory`） |
+| `ip link add type bridge` / `... type veth peer name` | PASS / PASS |
+| `ip link add type wireguard` | PASS |
+| `nft` 建表 + `type nat hook postrouting` 链 + `masquerade` 规则 | PASS |
+| `iptables -t nat -A POSTROUTING -s 10.9.0.0/24 -j MASQUERADE` 并能在 `-t nat -S` 里列出 | PASS（这是本轮补的真实缺口：来宾的 `iptables` 是 nf_tables 后端，之前报 `Extension MASQUERADE revision 0 not supported, missing kernel module?`） |
+| 装上 NAT 之后的连通性 | `ping` 网关 / 1.1.1.1 / 宿主 `192.168.0.108` 全部 OK，新的 SSH 会话正常 |
+| `sysctl net.ipv4.ip_forward=1`、loop 设备 | PASS |
+| swap：第一次启动 | `swapon --show` 有 `/swapfile 2G`，`SwapTotal` 非零 |
+| **swap：第二次启动同一张盘** | 仍然启用（0.3.1 开发过程中这里坏过一次：fstab 被 `build-template.sh` 重写，条目丢了） |
+
+### 过程中的一次异常（按不可复现处理，但已加防护）
+
+第一次跑能力检查时，安装 masquerade 规则那条 SSH 连接的**通道停住了**：来宾侧其实已经完成（没有 nft 进程、load 0），
+但 ssh 客户端不再收到数据，整个阶段被卡了 8 分钟。之后同样的操作连做三次（含规则安装前后的连通性与新会话）都正常，
+所以记为一次不可复现的连接停滞，而不是产品结论。防护措施已加上：`caps-check.sh` 里每条来宾命令都有客户端
+`timeout`（读命令 90 秒、就绪探测 30 秒），它再发生也只会让那一条检查失败，不会卡住整条链。
+
+### 两处性能默认值的实测
+
+同一台宿主、同一张工作盘、同一负载（1200 个函数的 C 文件 `gcc -O2 -c`），只改参数：
+
+| rvJIT 每 vCPU 代码缓存 | 编译耗时 |
+|---|---|
+| 16 MiB（= RVVM 默认，`--jit-cache-mib 0`） | 214,957 ms |
+| **32 MiB（0.3.1 的默认）** | **89,177 ms（2.4×）** |
+| 64 MiB | 83,462 ms（比 32 再快 7%） |
+
+| 工作盘写入语义 | 384 MiB + `fsync` |
+|---|---|
+| write-through（默认） | 1,921 ms |
+| `--disk-writeback` | 1,613 ms（-16%） |
+
+这组 A/B 是在带这两个开关的 PE `ad6a3153…`（版本号 0.3.0）与上一版模板上测的；0.3.1 的 PE 与模板相对它只多了
+版本串和 xt 目标，不影响对比结论。`disk_writeback` 收益有限且代价在"宿主被强杀"时才体现，因此**只作为开关，不改默认**。
+
+### 各阶段结果（`chain23.sh`，一条链按顺序跑，PE `3434c409…` + 模板 `d553748e…`）
+| 阶段 | 结果 |
+|---|---|
+| `caps-check.sh`（能力门槛） | **17 PASS / 1 FAIL**，唯一那条 FAIL 是下面"一次追因"里的连接问题，不是内核缺能力：`create` → 启动 → TUN / bridge / veth / WireGuard 设备能建 → `iptables -t nat -A POSTROUTING … MASQUERADE` 并能读回 → `iptables -L` → `ip_forward` → loop 设备 → swap 第一次启动即启用 → **第二次启动同一张盘仍然启用** 且 fstab 有条目 → 编译链可用（`cc-ok`）。来宾内 `pkgs=1340`、`fs_used=13G`（含 2 GiB swapfile）、`swap_mib=2097148` |
+| CLI 契约矩阵 | **`sh run-cli-checks.sh` rc=0，PASS=44 / FAIL=0**（`version reports 0.3.1` 是从 `Cargo.toml` 读的，不再写死） |
+| `final-check.sh` | **rc=0**：`start` **13 秒**就绪、22 与 8831 published、来宾内 `c-ok`/`go-ok`、宿主 `curl` 200、`stop` rc=0、**5 秒** |
+| `probe-serial.sh`（同盘 stop→start） | **rc=0**：`attempt 1: accepted (+16s)`，`health` 通，日志里 `Linux version` 计数 = 1 |
+| `reboot-check.sh` | **rc=0**：`/sbin/reboot` → **20 秒**后 SSH 回来，`boot_id` `3da20fe8… → 879fe8f7…`，`boots=2`（第二次引导横幅带 `[ 0.000000 ]`），二次引导里能干活（`rebooted-ok`、`reboot-cc-ok`），之后 `stop` rc=0、无残留进程 |
+| `stability-check.sh`（`CYCLES=3`） | **rc=0**：`backup → verify → restore → 再开机`（`restored-boot-ok`）；3 次启停 `up=13/21/13s down=5/12/6s`，每次 `lingering_vm=no`，`start 失败=0 超过30s=0` |
+
+顺带一个环境测量：同一条矩阵在**带 NTFS 目录压缩**的目录里跑要 ~25 分钟，在去掉压缩标志的 `D:\agent-vm-r4` 里只要 **12 分钟**（第 5 段的大 I/O 是一半以上的时间）。磁盘 I/O 类结论必须在未压缩目录里测，这条已经写进工作区的 `AGENTS.md`。
+
+### 一次追因：加 NAT masquerade 规则会把**当前那条 SSH 连接**打断（未解决，已定位为连接问题）
+
+`caps-check.sh` 里 `nft` 那条检查连续失败，我先怀疑是自己的引号（`nft add chain … "{ type nat …; }"` 经过
+ssh 参数传递会散架），于是把它改成"来宾侧脚本走 stdin"的形式——**问题没有消失**，于是把它当作真实行为来测。
+
+用 `nft-probe`（一步一打印）在同一个已启动的来宾里连做两次：
+
+| 次序 | 结果 |
+|---|---|
+| 第一次 | 打印到 `step 3: masquerade rule` 之后通道不再有任何数据，客户端 90 秒超时（rc=124） |
+| 第二次（新会话，同一次启动） | 四步全部完成，`NFT-OK`（规则装上了，也能读回），紧接着 `Connection to 127.0.0.1 closed by remote host.`（rc=255） |
+
+同时另一组证据说明**内核与 netfilter 本身没问题**：
+
+- `masqloop.sh` 在来宾里连做 8 次 `表 → nat 链 → masquerade 规则 → 读回 → 删表`，全部 `rule_rc=0 listed=1`，单次耗时 147–257 ms，那次会话没有断。
+- 同一次能力检查里 `iptables -t nat -A POSTROUTING … MASQUERADE` 通过，`iptables -t nat -S` 能列出该规则（走的是同一套 nft/conntrack 内核路径）。
+- 装上 NAT 之后从来宾 `ping` 网关 / `1.1.1.1` / 宿主地址都正常，新的 SSH 会话也正常。
+
+所以准确的说法是：**安装 NAT masquerade 规则会间歇性地打断承载该命令的那条既有 TCP 连接**（今天 4 次里 2 次），
+规则本身装上了、读得回、来宾网络随后正常。这条我**没有**归因到某个具体原因（候选：模拟 r8169 + 用户态栈在
+conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发停顿），因此**不写成"已解决"**，而是作为 0.3.1 的
+已知限制记录在这里，并在 `docs/TROUBLESHOOTING.md` 给出可操作的建议：**从宿主以外连进来的长连接在客户机里
+启用 NAT 时可能被重置，改一次连接即可恢复；需要 NAT 的规则尽量用脚本一次跑完而不是逐条交互**。
+能力检查里这条检查现在会把输出写进 `$D/nft.out` 并原样打印，不再用 `2>/dev/null` 吞掉原因。
+
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。

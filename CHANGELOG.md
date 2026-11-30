@@ -13,6 +13,11 @@
 
 实测数据、模板哈希与仍未验证的部分见 `docs/VERIFICATION.md` 的 0.3.1 一节。
 
+已知限制（本轮实测到、未归因）：在来宾里安装 NAT masquerade 规则时，**承载这条命令的那条 SSH 连接**有时会
+被打断（命令停住，或 `Connection closed by remote host`）；规则本身装上了也能读回，来宾之后的连通性与新连接
+都正常。今天 4 次里出现 2 次，`nft` 与 `iptables` 两条路径都会。细节、复现数据和规避办法见
+`docs/VERIFICATION.md`（"一次追因"一节）与 `docs/TROUBLESHOOTING.md`。
+
 ## 0.3.0 — 2026-11-29
 
 面向完全断网的 Win7 部署机：来宾工具链一次装全，运行期不再需要任何网络安装。

@@ -9,6 +9,14 @@
   或先建好目录。这条错误只会让 `start` 报 rc=7 并留下 `<instance>.start.log`，里面有 OS 的错误码。
 - `bin_objcopy` 未定义：重新运行最新 `build-rvvm.sh`；脚本必须构建完整对象集合并检查 `elf_load` 已归档。
 - 工作盘退出码 5：另一个实例仍持有排他锁。不要删除锁文件。
+- **实例记录被删掉、VM 还在跑**：这时 `stop`（不带参数或按 `--instance-file`）都找不到它（rc=4），因为记录就是
+  通往控制通道的把手。别去猜 pid：从来宾里执行 `/sbin/poweroff`（或 SSH 进去执行）——来宾会正常关机，宿主进程
+  自己结束，锁和磁盘都会干净释放。反过来，用任务管理器强杀会造出一个系统结束不掉的进程（见下面"不可回收"一节）。
+- 在来宾里安装 NAT 规则（`nft add rule … masquerade`，或 `iptables -t nat -A POSTROUTING -j MASQUERADE`）时，
+  **承载这条命令的那条 SSH 连接有时会被打断**（表现为命令停住不返回，或 `Connection closed by remote host`）。
+  规则本身是装上的：重连后用 `nft list table …` / `iptables -t nat -S` 能看到；来宾之后的连通性和新连接都正常
+  （实测网关、公网、宿主三向 `ping` 全通）。处理方式：重连一次；批量改规则时用脚本一次执行完，不要逐条交互。
+  这条已作为 0.3.1 的已知限制记在 `docs/VERIFICATION.md`（未归因到具体原因）。
 - Windows 宿主需要 NTFS 和可用 JIT 内存。Linux/Wine 结果不等于真实 Win7。
 
 ## SSH/SFTP

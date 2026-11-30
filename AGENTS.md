@@ -83,6 +83,12 @@ python3 image/check-packages.py
 （本轮就是在完整构建里才发现 `backend()` 收 `&str` 的类型错误）。改过 `engine`/`csrc`/`platform::windows`
 之后必须跑一次带 `rvvm` 的构建，CI 的 `win7-pe` 作业也会做。
 
+改过 **内核开关、`image/` 或 `guest/`** 之后，光跑 CLI 矩阵不够：能力门槛是 `test/caps-check.sh`
+（TUN/bridge/veth/WireGuard、`nft` 与 `iptables -t nat` 的 MASQUERADE、swap 在**第二次**启动同一张盘时仍启用）。
+0.3.1 就是靠它抓到两处"文档说开了、来宾里其实没有"的：模块写了 `=m` 而镜像没有 `/lib/modules`，
+以及 provisioning 写的 fstab 被 `build-template.sh` 重写丢掉。验收脚本里每条来宾命令都要带客户端 `timeout`
+（一次 masquerade 规则安装把 SSH 通道卡了 8 分钟，整条链停住）。
+
 完整 RVVM 需要 `RVVM_DIR`、`RVVM_LIB_DIR`、`AGENT_VM_FIRMWARE`：
 
 ```sh
