@@ -78,13 +78,15 @@ RVVM 的 `tap_user` 在宿主用户空间完成 DHCP、NAT、TCP/UDP/ICMP 与宿
 
 `run` 持有全局锁与磁盘锁，RVVM 事件循环在服务线程运行；`start` 派生后台 `run`。无参数 exe 在已有实例时只附加原生 root SSH；新实例显示串口日志后附加 SSH。控制台不是服务，关闭它不会关机。
 
-RVVM 上游把 `poweroff` 与 `reboot` 都交给 `rvvm_reset_machine()`：`poweroff` 是 `reset=false`，`reboot` 是
-`reset=true`（头文件称"Continues running if it was powered"），而 `rvvm_run_eventloop()` 的约定是
-"returns when any machine is paused or powered off"。**实测（0.3.0）来宾发起 `reboot` 之后没有第二次引导**：
-来宾停在 `reboot: Restarting system`，而我们的宿主进程仍然活着、仍然占着磁盘锁与全局锁，控制通道也够不到它
-（实例记录还在，`health`/`stop` 报 stale）。也就是说复位之后机器不再前进，而我们既没有"重新进入事件循环"
-也没有"检测到复位请求后重启机器"的处理。所以现在可用路径只有 `stop`/`start`，
-`reboot` 记为未实现，见 `docs/VERIFICATION.md`。
+来宾的 `poweroff` 与 `reboot` 都落到同一个 syscon 设备：`SYSCON_POWEROFF` 调 `rvvm_reset_machine(m,false)`，
+`SYSCON_RESET` 调 `rvvm_reset_machine(m,true)`——都只是设置 `power_state` 并唤醒事件循环，真正的处理在
+`rvvm_eventloop_tick` 里：poweroff 把机器摘掉（事件循环返回），reset 则 pause harts →
+`rvvm_reset_machine_state()`（重置设备、**从 `machine->fw_file` 重新载入固件与内核**、重置 CPU 状态、
+再 spawn harts）→ 继续运行。因此宿主不需要"复位后再进事件循环"，但它必须让 librvvm 拿到固件文件：
+我们只把内嵌字节写进来宾 RAM 时，`fw_file` 为空，复位等于在第一次引导留下的脏内存上重跑固件，
+表现就是停在 `reboot: Restarting system` 之后再无输出。现在的做法是把内嵌固件实体化成文件并调用
+`rvvm_load_firmware`（首次加载由 `rvvm_start_machine` 走同一条路径），机器释放时删掉该文件。
+`reboot` 的实测时序见 `docs/VERIFICATION.md`。
 
 实例记录包含 PID 和控制端口但需真实健康检查；强杀留下的记录被清理，OS 自动释放锁。配置、实例和端口状态写入后同步并原子替换。工作盘同步写入与 ext4 journal 降低损坏风险，不能保证强杀时未落盘数据仍存在。
 

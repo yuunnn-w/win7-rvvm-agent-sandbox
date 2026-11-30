@@ -62,8 +62,13 @@
   `tests/test_guest.py` 加了一条断言"效果"而不是"应答"的回归测试（关机命令可用 `AGENT_CONTROL_POWEROFF`
   替换成桩，测试不会真关机）。同时更正早期记录：那次 `stopped=true`、220 秒的"优雅关机成功"用这份代码
   不可能发生，当时前后另有直接在来宾里执行 `/sbin/poweroff` 的调试脚本在跑，见 `docs/VERIFICATION.md`。
-- **新发现的缺陷，本轮未修（记为已知限制）**：来宾里执行 `reboot` 之后没有第二次引导（串口停在
-  `reboot: Restarting system`），而宿主 VM 进程仍然活着、仍然占着磁盘锁与全局锁，`stop` 已经够不到来宾。上游把 `reboot` 也走
+- **实现来宾 `reboot`**（先前记为"未修"的缺陷，本轮修好）：现在来宾里执行 `reboot` 会复位这台机器并**重新载入
+  固件**，二次引导完成后控制通道与 SSH 自动接回，VM 进程与它的锁全程不变。根因不在复位信号，而在固件的加载方式：
+  librvvm 的 `rvvm_reset_machine_state()` 只从 `machine->fw_file` 重读冷启动镜像，而我们此前是把内嵌固件字节
+  一次性写进来宾 RAM（`fw_file` 为空），于是复位等于在第一次引导弄脏的内存上重跑固件，直接卡住、一行输出都没有。
+  改法是把内嵌固件实体化成文件（exe 同目录，不行则系统临时目录）并走 `rvvm_load_firmware`，首次加载与之后每次
+  复位都走同一条路径；机器释放时删除该文件。两处都不可写时退回旧的一次性 RAM 拷贝，并打印一行说明——
+  那种情况下来宾 `reboot` 不会回来，`stop`/`start` 仍正常。运行期新增的这个文件写在 `docs/OPERATIONS.md` §1.1。上游把 `reboot` 也走
   `rvvm_reset_machine(machine, true)`，而 `rvvm_run_eventloop()` 的约定是"任何机器 paused/powered off 就返回"——
   我们的宿主没有"返回后重新进入事件循环"的逻辑，且异常终止说明更可能是复位路径里某个设备崩了。
   现在可用路径是 `agent-vm stop` 再 `agent-vm start`（实测正常）。README / OPERATIONS / ARCHITECTURE /

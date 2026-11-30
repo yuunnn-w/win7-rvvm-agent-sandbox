@@ -33,7 +33,22 @@ agent-vm.exe stop
 `Requesting system poweroff`、`reboot: Power down`。真实 Win7 SP1 上会更慢，所以预算仍保留 10 分钟。
 若仍然超时，先 `agent-vm health` 判断来宾是否还在（`{"ok":true}` 的应答不等于已经执行——见
 `docs/VERIFICATION.md` 里 `stream.flush()` 那个缺陷），确实卡住时才结束进程，此时不保证未落盘的数据。
-**不要用 `reboot`**：见上一节。
+来宾 `reboot` 会复位这台机器并重新载入固件，VM 进程与锁保持不变，SSH 恢复后控制台继续（实测时序见
+`docs/VERIFICATION.md`）。
+
+### 1.1 运行期会写出来的文件
+
+| 文件 | 位置 | 生命周期 |
+|---|---|---|
+| `agent-vm.ini` | exe 同目录 | 首次无参数运行时生成，之后是配置来源 |
+| `<disk>.instance.json` / `.ports.json` / `.start.log` | 工作盘旁边 | VM 运行期间；正常关机后清除（`.start.log` 只在启动失败时留下） |
+| `<config 目录>/agent-vm.global.lock`、`<disk>.lock` | 配置目录 / 工作盘旁边 | 由 OS 管理的强制锁，进程结束时释放；不要手工删 |
+| `agent-vm-<版本>.fw.bin` | **exe 同目录**（不可写时退到系统临时目录） | 只在 VM 运行期间存在，机器释放时删除 |
+
+最后一条是 `reboot` 的实现前提：固件内嵌在 exe 里，但 librvvm 的复位路径要从**文件**重新载入冷启动镜像，
+所以运行期会把它实体化一次。两处都不可写时不会报错退出，而是退回"只往内存写一次"的老行为，并在启动时打印一行
+说明——这种情况下来宾 `reboot` 不会二次引导（`stop`/`start` 仍然正常）。多实例并发时同名文件按版本命名、
+内容一致，因此共用无害；本项目同时只允许一个 VM，不会互相覆盖。
 
 ## 2. WSL 式控制台
 
