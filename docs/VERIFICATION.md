@@ -703,6 +703,25 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 `abuild-sign` → 公钥装进 `/etc/apk/keys`），改动很小但要重跑一整轮验收；它记在 CHANGELOG 的后续项里，
 下一轮镜像改动时顺手做掉。
 
+### 发布：v0.4.0（正式）
+
+- tag `v0.4.0` → 提交 `ea53ed2`（注释对象 `bbfc8be`；标签注释重写过一次，第一次因为 shell 的反引号展开丢了一段文字）。
+- `release.yml`（`prerelease=false`）run `46529830901`：**success**。六个资产：`agent-vm.exe`（5,549,568 字节，
+  `sha256=4e83525d…`）、`agent-vm.imports.txt`、`RELEASE_NOTES.md`、`SHA256SUMS`、`VERIFICATION.md`、
+  `win7-rvvm-agent-sandbox-0.4.0-source.tar.gz`。
+- 下载全部资产后 `sha256sum -c SHA256SUMS` → **五项全部 OK**；对**发布出来的** `agent-vm.exe` 跑
+  `--version` → `agent-vm 0.4.0` + `rvvm=abb3ace2…`。CI 构建的 PE 与本地实测用的 `e3056b6e…` 字节不同
+  （构建环境差异，代码相同），这一点与上一版一样如实保留。
+- 发布正文之前是 release.yml 里一段与代码分离的固定文案，本轮的改动一条都没进去——已改成
+  从 `CHANGELOG.md` 取最新一节 + 一段不变的"验证到什么程度"声明（`4d6107e`），并已把 v0.4.0 的
+  正文和 `RELEASE_NOTES.md` 资产按同样方式更正、重算 `SHA256SUMS`、重新下载自校验。
+
+### 本轮没有做、但已经定位清楚的一件事
+
+`apk fix` 想不加 `--allow-untrusted` 就能用，需要在构建期给本地索引签名：生成密钥对 → `abuild-sign` →
+公钥装进 `/etc/apk/keys`。改动只有几行，但会让整轮验收重来一遍（镜像变了）。当前状态是
+"能力可用、写法要带标志"，文档按实测写清了；下一轮改镜像时顺手做掉。
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。
