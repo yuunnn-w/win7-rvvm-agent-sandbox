@@ -426,6 +426,23 @@ Windows 何时把那个文件交出来**。现在这个不确定性不再影响 
 （`out-cli.log`，17:06–17:28）。上面那张表就是以这一条为准；之前 33 PASS / 1 FAIL 的那次保留在
 `test/logs-v9-a5642b69/out-cli.log` 里，作为"脚本缺陷会造成什么样的假失败"的证据。
 
+### 发布：v0.3.0（正式）
+
+- tag `v0.3.0`（附注标签）在 **`11c297d`**；`release.yml` 手动触发并显式 `-f prerelease=false`，
+  运行 `46392467291` **success**，GitHub 上 `isPrerelease=false`。
+- 资产（全部下载后 `sha256sum -c SHA256SUMS` → **五项全部 OK**，副本在工作区 `test/release-assets/`）：
+  `agent-vm.exe` 5,548,032 字节（sha-256 `d660b199211f3bd204dfddfff351fe9891fdc6ff3e93afa3b4651e2ec57cc198`）、
+  `agent-vm.imports.txt`、`VERIFICATION.md`（就是本报告）、`RELEASE_NOTES.md`、
+  `win7-rvvm-agent-sandbox-0.3.0-source.tar.gz`、`SHA256SUMS`。
+- 对**发布出来的**二进制做过的检查（不是本地那份）：在这台 Windows 上 `agent-vm.exe --version` 输出
+  `agent-vm 0.3.0` / `rvvm=abb3ace…` / `features=rvvm,native-ssh-sftp,transparent-tcp-udp`；
+  它的导入表里只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll`，没有 `ucrt/vcruntime/libgcc_s/libstdc++`，
+  也没有被禁的 Win8+ API。
+- 需要说清楚的差别：上表所有功能实测对应的本地 PE 是 `9bff7e7c…`（HEAD `ad5202a`）；tag 之后只有 rustfmt
+  与文档提交，CI 从 tag 构建的 PE 与本地那份**字节不同**（构建环境不同，见 `docs/SUPPLY_CHAIN.md`），
+  语义相同。跨机器不承诺字节级可复现。
+- 发布说明里保留的那句话仍然成立：**真实 Win7 SP1 上的交互未验证**。
+
 ### 环境限制（不是产品缺陷）
 
 - 这台 WSL2 使用 **mirrored 网络模式**。在这上面 `agent-vm-linux` 发布来宾的 22 时始终被拒：`cannot bind host 0.0.0.0:22: Permission denied (os error 13)`——进程 uid 0、`CapEff=000001ffffffffff`、AppArmor 关闭，同时旧模板也一样失败，因此这不是本轮引入的回归，也没有继续在 WSL 上追。**同一份模板与同一个 PE 在 Windows 上发布、SSH、关机全部正常**，所以网络面的结论都以 Windows 为准。普通 Linux 宿主上要注意的仍然是同一条：绑定 <1024 的端口需要 root 或 `CAP_NET_BIND_SERVICE`。
