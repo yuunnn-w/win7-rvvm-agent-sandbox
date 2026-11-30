@@ -67,6 +67,10 @@ Java 21 + Maven + Gradle、R + gnuplot，常用库 `-dev`，以及 PostgreSQL/Po
 
 生态兼容层同样预置：`gcompat`（glibc 预编译二进制）、`podman` 全家桶（可离线 `podman load`）、`debootstrap`+`dpkg`（来宾内构建 Debian chroot）、`qemu`（跨架构模拟）。rootless 容器所需的 `subuid`/`subgid` 由 provision 写入 `agent` 账户。
 
-想要离线修复能力时用 `AGENT_APK_OFFLINE_CACHE=1`：`provision-agent-dev.sh` 会把已安装包的 `.apk` 与索引存入 `/opt/agent-apk-cache`，`build-template.sh` 保留该本地仓库，运行期可 `apk fix`。代价约等于这些包的压缩下载体积；它不提供离线安装新包的能力。
+> 构建纪律：`provision-agent-dev.sh` 是**增量**的——`apk add` 不会卸载"从清单里删掉"的包
+> （只有 Node 那一层每次都先撤销再按清单装）。要产出与清单完全一致的最小镜像，得从 minirootfs
+> 重新建 rootfs；否则就在构建脚本里显式 `apk del`（本轮的 php84 层就是这么撤掉的）。
+
+想要离线修复能力时用 `AGENT_APK_OFFLINE_CACHE=1`：`provision-agent-dev.sh` 会把已安装包的 `.apk` 与索引存入 `/opt/agent-apk-cache`，`build-template.sh` 保留该本地仓库，运行期可 `apk fix --no-network --allow-untrusted <包>`（本地索引没有签名，实测不带这个标志会打印 `(1/1) [APK unavailable, skipped]`，文件不会回来）。想让它默认工作，要在构建期给索引签名：生成密钥对、`abuild-sign`、把公钥放进 `/etc/apk/keys` —— 本轮没做，记在 CHANGELOG 的后续项。代价约等于这些包的压缩下载体积；它不提供离线安装新包的能力。
 
 模板不应包含用户私钥、通用公开密码或工作日志。SSH/SFTP 使用 Linux 原生账户和权限；没有 `/workspace` 或自定义文件协议限制。`build-template.sh` 接受任何已写入 `/etc/agent-packages.txt` 的 rootfs，不强制依赖 `/etc/alpine-release`。

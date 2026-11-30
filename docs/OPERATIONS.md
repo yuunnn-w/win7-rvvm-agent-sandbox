@@ -114,7 +114,7 @@ qemu-aarch64 ./arm-binary
 redis-server --daemonize yes
 ```
 
-`agent` 账户已有 `subuid`/`subgid` 区间，rootless 容器可直接使用。若模板以 `AGENT_APK_OFFLINE_CACHE=1` 构建，`/opt/agent-apk-cache` 里存有已安装包的 `.apk` 与索引，误删文件后可以离线 `apk fix` 恢复。
+`agent` 账户已有 `subuid`/`subgid` 区间，rootless 容器可直接使用。若模板以 `AGENT_APK_OFFLINE_CACHE=1` 构建，`/opt/agent-apk-cache` 里存有已安装包的 `.apk` 与索引，误删文件后可以离线 `apk fix --no-network --allow-untrusted <包>` 恢复（本地索引没有签名，不带这个标志会被跳过）。
 
 ### 4.1 交叉编译（两条已预置的路线）
 
@@ -165,7 +165,15 @@ cargo +nightly-2026-11-28 build --release \
 
 - **系统包（apk）**：`image/agent-dev-packages.txt` 里的东西已经装进文件系统，运行期不需要网络。
   另外 `/opt/agent-apk-cache` 存了每个已装包的 `.apk` 与本地索引，所以误删文件可以离线修：
-  `apk fix <包>`、`apk add <已装过的包>`。它不提供"装新包"的能力。
+  写法要说准——本地索引是 `apk index` 生成的、没有签名，所以必须带 `--allow-untrusted`：
+
+  ```sh
+  apk fix --no-network --allow-untrusted <包>
+  ```
+
+  实测过两种写法：不带这个标志时 apk 打印 `(1/1) [APK unavailable, skipped]`，删掉的文件不会回来；
+  带上之后同一个包被重装回来（`/usr/lib/lua/5.4/cjson.so`，30688 字节）。
+  它仍然不提供"装新包"的能力——缓存里只有清单里那些包。
 - **Node**：分两层。全局 CLI（`eslint`、`prettier`、`tsc`（TypeScript 7）、`vite` 7、`tsx`、
   `nodemon`、`c8`、`ncu`、`http-server`）装在 `/usr/local`；前端项目库（react、vue、svelte、
   tailwind 3、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 51 个，连同依赖）**不预铺
@@ -182,6 +190,12 @@ cargo +nightly-2026-11-28 build --release \
   与 `/etc/agent-npm-offline.txt`（缓存），清单源文件在 `image/`。不加版本号时 npm 会用缓存里的
   元数据挑"最新"，可能挑到一个只发布 x86 原生绑定的版本（vite 8 就是这样）——所以**写清版本**。
   想加新库就在构建期改清单重新灌缓存；`pnpm`/`yarn` 用的是各自的 store，不在这里。
+- **命令名与发行版不同 defaults**：Alpine 把多版本工具按带版本的名字装（`luarocks-5.4`、`busted-5.4`、
+  `go-task`，而且 `/usr/bin/lua` 归 Lua 5.1）。因为这份镜像里的 Lua 模块是 `lua5.4-*` 那一套，
+  provisioning 在 `/usr/local/bin` 放了约定名入口：`lua`/`luac` → 5.4，`luarocks`/`busted` → 5.4，
+  `task` → `go-task`。这些只是符号链接，不增加进程，也不改 PATH。
+  反过来有一个包**没有**可用入口：`perl-image-exiftool` 在 v3.24 riscv64 的 `.apk` 里不含任何
+  `/usr/bin` 文件，所以清单里不装它——需要读图片元数据用 `perl -MImage::ExifTool`。
 - **没有预置的缓存**：Python 的 `pip`、Rust 的 crates.io、Go 的 module cache、Maven 的 `~/.m2`、
   RubyGems、CPAN、composer。这些项目的**依赖**要么已经以系统包形式存在（numpy/pandas/scipy、
   gopls、ruby-rspec…），要么需要在联网机上先取回来：`pip download` 带 wheel、`cargo vendor`、

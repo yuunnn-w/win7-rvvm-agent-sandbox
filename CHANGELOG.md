@@ -2,6 +2,7 @@
 
 ## 0.4.0 — 2026-11-30
 
+
 延续同一目标：这台机器要更像一台真的 Linux 开发主机。这一轮全部改在镜像里，**不增加任何常驻进程**，
 并且把默认工作盘从 16 GiB 提到 24 GiB（`docs/adr/0006`）。
 
@@ -17,12 +18,18 @@
   watchexec、gitui、delta）；Go 的（golangci-lint、staticcheck、go-task、gotestsum、gojq）；
   Ruby（bundler、rspec、nokogiri、pg、sqlite3、active_support…）、PHP 扩展与 phpunit、
   Lua（luarocks + cjson/lpeg/posix/lsqlite3/busted）、Perl（DBI/JSON/LWP/Mojolicious/YAML/Test::More）；
-  跨语言工具（`gh`、pre-commit、shfmt、yamllint、check-jsonschema、datamash、exiftool、
+  跨语言工具（`gh`、pre-commit、shfmt、yamllint、check-jsonschema、datamash、yq（`yq-go`）、
   include-what-you-use、gcovr、lcov、uncrustify、astyle、cmake-extras、sqlite-analyzer）。
 - **PHP 整层统一到 8.5（实测出来的不一致）**：清单原本给 `php84` 装扩展，但 `phpunit` 依赖虚拟包 `php`，
   在 3.24 上解析到 8.5 —— 来宾里实测 `php -v` = PHP 8.5.13，而 mbstring/intl/redis/xdebug 只装在 8.4 上，
   默认解释器其实是个空壳。现在整层换成 `php85*`（23 个扩展/子包，`php85 -m` 与 `php -m` 同一套），
   并把验收项改成对 `php -m` 逐项要求，缺一个就 FAIL。
+- **命令名对齐（实测出来的坑）**：`go-task` 的入口叫 `go-task`、Lua 的入口带版本（`luarocks-5.4`、`busted-5.4`），
+  而 `/usr/bin/lua` 归 **Lua 5.1** —— 于是 `lua -e 'require"cjson"'` 一定失败（模块装的是 `lua5.4-*`）。
+  provisioning 现在放五个约定名链接：`lua`/`luac` → 5.4、`luarocks`/`busted` → 5.4、`task` → `go-task`
+  （只是符号链接，不增加进程）。同时把 **`perl-image-exiftool` 从清单里去掉**：这个包在 v3.24 riscv64 的 `.apk` 里
+  没有任何 `/usr/bin` 入口（实测 tar 列表里没有可执行文件），只有一个 Perl 模块——
+  而模块本身在盘上可用（实测 `perl -MImage::ExifTool` → 13.55），所以功能没丢，丢的是"以为有 exiftool 命令"这个错觉。
 - **Node 前端栈分两层**（Alpine 不打包这些）：`image/agent-npm-packages.txt` 的 9 个全局 CLI 装到
   `/usr/local`（eslint 10.16.0、prettier 3.10.1、**typescript 7.0.2**、vite 7.3.8、tsx、nodemon、c8、
   npm-check-updates、http-server），`image/agent-npm-offline.txt` 的 51 个前端库（react/react-dom 19.3.1、
@@ -49,6 +56,14 @@
   cargo 工具与离线 `cargo build`/`nextest`、Go 的 `golangci-lint`/`gotestsum`、Ruby/PHP/Lua/Perl 的
   require 与测试框架、Java 编译运行、C/C++23/Fortran 与 CMake/meson 真构建、两条交叉链、
   数据服务与容器二进制。
+
+已知边界与下一轮要做的：
+
+- **离线修复要带标志**：`apk fix --no-network --allow-untrusted <包>` 才真的修得回来（本地索引没签名）。
+  下一轮改镜像时顺手在构建期签名：生成密钥对 → `abuild-sign` → 公钥装进 `/etc/apk/keys`，这样文档里就能写不加标志的形式。
+- **`apk fix` 只有清单里那些包**：它不是"离线装新包"。同理 `pip`/`cargo`/`go`/`maven`/`gems`/CPAN 的依赖缓存没有预置，
+  需要就带 wheel/vendor/`GOMODCACHE` 进来（见 `docs/OPERATIONS.md` §4.4）。
+- **真实 Win7 SP1 的交互仍未验证**（本机是 Windows 10/11 + WSL2 构建链）。
 
 ## 0.3.1 — 2026-11-30
 

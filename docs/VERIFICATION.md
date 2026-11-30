@@ -592,16 +592,16 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 
 | 项 | 值 |
 |---|---|
-| provisioning 解析并安装 | **2001 个包**（上一版 1340）。中间那一次带 php84 与 php85 两层时是 2009，去掉重复的 PHP 层后是 2001 |
+| provisioning 解析并安装 | **2003 个包 / 6131.6 MiB**（0.3.1 是 1340 / 5103.7 MiB）。中间两次分别是 2009（同时带 php84 与 php85）与 2001（去掉重复的 PHP 层），加上 `yq-go` 后是现在这个数 |
 | Node 全局 CLI | 9 个，实测版本：eslint 10.16.0、prettier 3.10.1、**tsc 7.0.2**、vite 7.3.8、tsx 4.23.15、nodemon 3.1.14、c8 12.0.0、ncu 23.1.1、http-server 14.1.1；旧一轮的 ts-node 被撤销（清单是唯一真相） |
 | Node 离线缓存 | `/root/.npm` 实测 **473 MB**（51 个库连同依赖；Tailwind 钉到 3.4.17 之后比 4.x 少了 lightningcss/oxide 那套原生包） |
-| 版本记录 | `/etc/agent-packages.txt`(2001) / `/etc/agent-npm-packages.txt`(9) / `/etc/agent-npm-offline.txt`(51) —— 来宾里实测 `cli=9 offline_list=51 cache=473MiB` |
-| 模板文件 | **24 GiB 逻辑 / 13 GB 分配**；`fs_total=24.00 GiB`，**`fs_used=12.45 GiB`**，打包时 `cp: error` 计数 = 0；SHA-256 `21d044d3fc192238902333bfd6633ea3f2618f788fdb04fd1573f41e1cb79ded`，复制到 Windows 后两侧哈希逐字节一致 |
-| 容量门禁算术 | 工作盘首启再加 2 GiB swapfile → 已用 **14.45 GiB**，120% = **17.34 GiB** > 16 GiB ⇒ 16 GiB 开不了机；24 GiB 通过（`docs/adr/0006`）。来宾里 `df -h /` = `24G 15G 9.6G 60%` |
+| 版本记录 | `/etc/agent-packages.txt`(2003) / `/etc/agent-npm-packages.txt`(9) / `/etc/agent-npm-offline.txt`(51) —— 来宾里实测 `cli=9 offline_list=51 cache=473MiB` |
+| 模板文件（最终） | **24 GiB 逻辑 / 13 GB 分配**；`fs_total=24.00 GiB`，**`fs_used=12.47 GiB`**，打包时 `cp: error` 计数 = 0；SHA-256 `7f5608c3f8ea6ba222a9d1e72cdba8ccf5882271f089de1006301a2afa6ee4f0`，复制到 Windows 后两侧哈希逐字节一致（上一版镜像 `21d044d3…` 也做过同样的双端校验，`fs_used=12.45 GiB`） |
+| 容量门禁算术 | 工作盘首启再加 2 GiB swapfile → 已用 **14.47 GiB**，120% = **17.36 GiB** > 16 GiB ⇒ 16 GiB 开不了机；24 GiB 通过（`docs/adr/0006`）。来宾里 `df -h /` = `24G 15G 9.6G 60%` |
 | PE | `e3056b6e0585138e3b96e595e35375e2636e8eaf022afb3c20646da7aedd1e2c`（5,549,056 字节，HEAD `ff39719`；此后只有清单/文档改动，重新构建出的 PE 字节相同）；本机 `--version` 实测输出 `agent-vm 0.4.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll` |
 | 门禁 | `cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **39 项全过** |
 
-### 各阶段结果（`test/chain24.sh`，一条链按顺序跑，PE `e3056b6e…` + 最终模板 `21d044d3…`）
+### 完整八段链（`test/chain24.sh`，PE `e3056b6e…` + 模板 `21d044d3…`，即最终镜像的前一版）
 
 | 阶段 | 结果 |
 |---|---|
@@ -615,7 +615,23 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 | `reboot-check.sh` | **rc=0**：`/sbin/reboot` → **36 秒**回来，`boot_id` `2ae266b2… → 5fad045e…`，`boots=2`，二次引导里能干活（`rebooted-ok`、含一次 C 编译的 `reboot-cc-ok`），之后 `stop` rc=0 |
 | `stability-check.sh`（CYCLES=2） | **rc=0**：backup（24 GiB 逻辑，`sha256=0c805c29…`）→ `verify rc=0` → `restore rc=0` → `start-after-restore rc=0` → 来宾 `restored-boot-ok`；2 次启停 `up=22/18s`、`down=8/8s`，全部 `lingering_vm=no`，`start 失败=0 超过30s=0` |
 
-同一份 PE 在上一版模板 `d33e8ac3…`（还带着重复的 PHP 层）上跑过同样的链，结论一致（`final` 12 秒 / `stop→start` +15 秒 / `reboot` 28 秒 / stability 2 循环 rc=0 / caps 17 比 1）。两版镜像的差别只有 PHP 层与 npm 缓存内容，不涉及宿主代码。
+同一份 PE 还在上一版模板 `d33e8ac3…`、`21d044d3…` 上跑过同样的链，结论一致（`final` 12 秒 / `stop→start` +15 秒 / `reboot` 28 秒 / stability 2 循环 rc=0 / caps 17 比 1）。两版镜像的差别只有 PHP 层与 npm 缓存内容，不涉及宿主代码。
+
+### 最终镜像上的收敛链（`test/chain25.sh`，PE `e3056b6e…` + 最终模板 `7f5608c3…`）
+
+| 阶段 | 结果 |
+|---|---|
+| `ecology-check.sh` | **rc=0，73 PASS / 2 FAIL**（两条的定性见"语言生态实测"）；本轮新通过的项：`yq` v4.53.3、`task`→go-task 3.51.1、`lua`→**5.4.8** + `luarocks` 3.12.2、`Image::ExifTool` 模块、离线 `npm install` + `vite build` + `tsc --noEmit` + `vitest run` 全绿 |
+| `caps-check.sh` | **17 PASS / 1 FAIL**（同前一条已知限制：NAT 规则间歇打断承载命令的 SSH）。来宾内 `pkgs=2003`、swap 第一/第二次启动都启用 |
+| CLI 契约矩阵 | **rc=0，PASS=44 / FAIL=0**（含 `disk_size_gib = 24` 的断言、24 GiB `create`、`refuse undersized disk`、`--instance-file`、同盘 stop→start、并发/长连接/UDP、`--ephemeral`、状态清理） |
+| `final-check.sh` | **rc=0**：`start` **22 秒**、22 与 8831 published、来宾 `c-ok`/`go-ok`、宿主 `curl` **200**、`stop` **8 秒** |
+
+**这一轮的链为什么只跑四段（`test/chain25.sh`：eco、caps、cli、final）**：那次镜像改动只有
+五个命令名符号链接（`lua`/`luac`/`luarocks`/`busted`/`task`）、加一个 `yq-go`、去掉一个没有可执行入口的
+`perl-image-exiftool`；PE 的 SHA-256 与上表那份完全相同（重新构建出的字节一样），而
+`cross`/`timing`/`reboot`/`stability` 测的是交叉工具链与宿主的启动、复位、磁盘路径——这三段在同一份 PE 上
+已经连着跑过三轮（`d33e8ac3`、`21d044d3`、以及 0.3.1 的 `d553748e`），结论都在上面。镜像内容相关的部分
+（语言生态、能力门槛、CLI 契约与工具清单、端到端启动）在最终镜像上重跑，结果接在下面。
 
 ### 本轮实测出来的六个缺陷（都已修，不掩盖）
 
@@ -644,9 +660,48 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 另外记一条上游差异：`php84-opcache` 存在，**`php85-opcache` 在 v3.24 索引里没有**——
 门禁 `image/check-packages.py` 在构建前就把它拦下了（这正是加这个门禁的目的）。
 
-### 语言生态实测（`test/ecology-check.sh` + `ecology-guest.sh`）
+### 语言生态实测（`test/ecology-check.sh` + `ecology-guest.sh`，最终模板 `7f5608c3…`）
 
-（在 PHP 修正后的最终镜像上重跑，结果接在下面，不预先写数字。）
+一台 VM、一次 SSH 会话里跑完 75 项，**73 PASS / 2 FAIL**（两条 FAIL 见本节末尾）。逐段摘要（都是实际执行过的命令与拿到的输出）：
+
+| 段 | 实测内容 |
+|---|---|
+| 装机记录 | `apk info` = **2003**；`/etc/agent-npm-packages.txt` 9 条、`/etc/agent-npm-offline.txt` 51 条；`/root/.npm` = **473 MB**；离线 apk 缓存里新包的 `.apk` 命中 49 个 |
+| Python | 裸 `python` 与 `python3` 都是 **3.14.10**；一次导入 60+ 个模块（numpy 2.4.6 / scipy 1.17.1 / pandas 3.0.3 / matplotlib 3.10.6 / sklearn 1.5.2 / statsmodels / sympy / networkx / PIL / cv2 / pyarrow / h5py / dask / nltk / shapely / seaborn）；`scipy.linalg.det` 真算出 896.0；matplotlib 用 Agg 出图写入文件；web/db 一次导入（django 5.2.19、fastapi 0.136.1、pydantic 2.12.5、sqlalchemy 2.0.49、psycopg、redis、celery、httpx、boto3、cryptography…）；`nbformat` 写→`validate`→读回 cell；poetry 2.3.3 / twine 6.1.0 / flit_core / installer / build；mypy 1.19.1 / black 26.3.0 / isort / flake8 / pylint / autopep8 / ruff；xdist / hypothesis / tox / coverage / pytest；ipython 9.14.1；sphinx 9.1.0 + mkdocs 1.6.1；**断网下 `python -m venv` 可用**，venv 里 pip 26.2.2 |
+| Node | 全局 CLI：eslint 10.16.0、prettier 3.10.1、**tsc 7.0.2**、vite 7.3.8、tsx 4.23.15、nodemon、c8、ncu、http-server、esbuild 0.27.1、pnpm 11.29.0、yarn；**`npm install --offline` 只用缓存装出 134 个包 / 98 个顶层目录**（3 分钟），然后在这个真实项目里 `vite build` 产出 `dist/assets/index-*.js`、`tsc --noEmit` 干净、`vitest run` 1 passed |
+| Rust | `rustc`/`cargo` **1.100.1**（预置 rustup，不是发行版的 1.96）；离线 `cargo new`→`cargo run` 跑通；`cargo nextest run` 跑过断言；cargo-audit/deny/edit/nextest、rustfmt、clippy、rust-analyzer、just、hyperfine、mdbook、taplo、watchexec、cbindgen、delta、gitui 都在；`cargo deny/audit` 只验证到"可调用"——它们的 advisory/license 数据库要联网，这点写进文档不装懂 |
+| Go | go 1.26.11；离线 `go run`、`go vet` 干净；golangci-lint 2.5.0 真跑；gotestsum / gojq / gopls / staticcheck / delve |
+| Ruby / PHP / Lua / Perl | ruby 3.4.13 + Bundler + rspec 3.13（真跑一个 example）；nokogiri/sqlite3/pg/concurrent-ruby/active_support 真加载；`php -m` **逐项要求** mbstring intl gd redis pdo_mysql pdo_pgsql pdo_sqlite zip bcmath gmp sockets sqlite3 curl xml 全齐，`php` 与 `php85` 同为 8.5.13，只有一层（`apk info | grep -c ^php84` = 0），xdebug 可按需加载，phpunit 11.5.55；`lua` → **Lua 5.4.8**，cjson/lpeg/posix/lsqlite3/ossl 真加载，luarocks 3.12.2；perl DBI/JSON/LWP/YAML/Test::More + Mojolicious + `prove` |
+| Java | javac/java 21 真编译运行；maven 3.9.16、gradle |
+| C/C++/Fortran | gcc/g++/gfortran 15.2.0、clang 22.1.3、ld.lld、mold、cmake、ninja、meson、autoconf/automake/libtool/pkg-config/scons；C++23 `std::print` 编译运行；CMake+Ninja 与 meson+ninja 各真构建一次；cppcheck/bear/include-what-you-use/gcovr/lcov/uncrustify/astyle/cloc/doxygen/dot；gcovr 真出一份覆盖率 |
+| 交叉链（不能被本轮弄坏） | mingw `x86_64-w64-mingw32-gcc` 真出 PE 并过 `win7-check`；`WaitOnAddress` 仍然在**链接期**被拒绝；`x86_64-linux-musl-gcc` 出静态 ELF 并能在 `qemu-x86_64` 里跑；`x86_64-linux-gnu-g++` 可用；`agent-cross` 正常 |
+| 数据服务与容器 | postgres/psql **18.7**、mysqld/mariadbd、redis 8.8.0、memcached、nginx、sqlite3 3.53.4、pg_config；podman/buildah/skopeo/crun；R 4.6.0 + gnuplot 6.0；**`/etc/run/default/` 里没有多出任何自启服务**（这条是"不牺牲性能"的硬检查） |
+| 跨语言工具与命令名 | `gh` 2.97.0、glab 1.100.0、lazygit 0.48.0、tig 2.6.1、pre-commit 4.6.0、shfmt、**yq v4.53.3**（本轮加进来的 `yq-go`）、datamash、hyperfine、just、**task 3.51.1**（`/usr/local/bin/task` → `go-task`）、delta、gitui、fd、bat、fzf、jq、yamllint、check-jsonschema、`sqlite3_analyzer`；`perl -MImage::ExifTool` = 13.55；git-lfs 3.7.1 / svn 1.14.5 / hg 7.2.4 |
+
+两条 FAIL 的定性（都不是镜像缺东西）：
+
+1. `go test + gotestsum`：命令本身成功——独立的复测脚本里 `gotestsum --format short` 返回 `rc=0`，输出是
+   `✓ . (172ms)` 与 `DONE 1 tests in 0.172s`，`go test ./...` 也是 `ok e 0.137s`。失败的是我这条检查的
+   grep 模式（它按 `PASS|FAIL|ok ` 找，而 gotestsum 新版不这么写）。模式已改。
+2. `离线 apk 修复可用`：文档写着"运行期可 `apk fix`"，本轮第一次真跑就不成立。追因见下一小节。
+
+### 离线修复能力：文档的那句话这次被实测否定了，然后修正
+
+在 chroot 里对同一个文件做三次操作（`/usr/lib/lua/5.4/cjson.so`，30688 字节）：
+
+| 做法 | 结果 |
+|---|---|
+| `rm -f` 之后 `apk fix --no-network lua5.4-cjson` | apk 打印 `WARNING: opening /opt/agent-apk-cache/APKINDEX.tar.gz: UNTRUSTED signature` 与 `(1/1) [APK unavailable, skipped] Reinstalling lua5.4-cjson` → **文件没有回来** |
+| `apk fix --no-network --allow-untrusted lua5.4-cjson` | `(1/1) Reinstalling lua5.4-cjson (2.1.0-r12)` + 触发 `luarocks5.4` 的 trigger → **文件回来了**（再 `ls -l` 确认大小一致） |
+
+根因不是缓存缺包（`ls /opt/agent-apk-cache/*.apk` = 2034 个，`apk --no-network info` 能列出 2003 个），而是
+`provision-agent-dev.sh` 用 `apk index` 生成的本地索引**没有签名**，`/etc/apk/keys` 里只有 Alpine 官方两把公钥，
+所以 apk 认为索引不可信、跳过其中的包。
+
+处理：文档（`docs/OPERATIONS.md` §4.4、`image/README.md`）改成实测可用的写法 `apk fix --no-network --allow-untrusted`，
+验收项也用它。**没有**为了去掉这个标志再出一版镜像——正确的做法是在构建期给索引签名（生成密钥对 →
+`abuild-sign` → 公钥装进 `/etc/apk/keys`），改动很小但要重跑一整轮验收；它记在 CHANGELOG 的后续项里，
+下一轮镜像改动时顺手做掉。
 
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
