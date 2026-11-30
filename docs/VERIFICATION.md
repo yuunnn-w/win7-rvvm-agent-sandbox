@@ -107,6 +107,19 @@ Wine win7 冒烟门禁同样通过。
 但它们都发生在同一台机器上还有另一条验收链在跑的时候，机制一致。**结论：不是启动路径的缺陷；
 `start` 的诊断输出（`e8d5fbd`）正是让这件事可读的原因。**
 
+### 发布：v0.3.0（pre-release）
+
+- tag `v0.3.0` 附注标签在 `590cb87`，由 `release.yml`（手动触发）构建并发布为 **pre-release**。
+- 资产：`agent-vm.exe`（5,541,376 字节，CI 构建，SHA-256 `9e66346090f6d34ae4335c51dc7b1b14f84c95e4f4d2ff3cf0880c24e976a01c`）、
+  `agent-vm.imports.txt`、`VERIFICATION.md`（本报告）、`RELEASE_NOTES.md`、
+  `win7-rvvm-agent-sandbox-0.3.0-source.tar.gz`、`SHA256SUMS`。
+- 下载后 `sha256sum -c SHA256SUMS` **五个文件全部 OK**。
+- 注意 CI 构建的 PE 与本地验证过的 PE（`a1df7643…`）**字节不同**（工具链环境不同，见
+  `docs/SUPPLY_CHAIN.md`），导入表与静态门禁一致；本地那份才是上文所有实测对应的二进制。
+- 发布过程本身也暴露并修了一处：`release.yml` 只装 `wine64`，在 ubuntu-24.04 上它已不再带二进制，
+  Wine 冒烟门禁以 `winecfg: command not found` 失败（第一次尝试没有产出 release）。现在安装 `wine`
+  并且 `command -v wine winecfg` 会提前失败并说明原因。
+
 ### 已定位并修复：`stop` 应答了，但来宾不关机
 
 复现（干净启动的 VM，22:48）：`agent-vm stop` → 宿主打印 `agent-vm: poweroff reply: {"ok":true}` →
