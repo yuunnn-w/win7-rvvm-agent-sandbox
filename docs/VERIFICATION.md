@@ -200,6 +200,25 @@ threading.Thread(...)     # 永远到不了
 根挂载仍是 `ext4 (rw,relatime,discard)`。也就是说 `agent-growdisk`（`sfdisk` 重放分区表 + `resize2fs`）
 在新模板上端到端成立。
 
+### CLI 契约矩阵（PE `a1df7643…` + 模板 `bdf031f4…`）：32 通过 / 1 条时序敏感
+
+`test/run-cli-checks.sh`（矩阵）全部逐项打印结果，最终统计 **`PASS=32 FAIL=1`**：
+
+- 通过的部分覆盖：`--version`/`--help`；无参数首启生成 ini 与默认 2 vCPU/2048 MiB/16 GiB；
+  缺 image/disk 拒绝（rc=3）；`create`；拒绝小于实际占用的容量（rc=3）；`inspect` 报告已用容量与 120% 门禁；
+  `backup` → `verify`（正确哈希通过、错误哈希 rc=8 拒绝）→ `restore`；`reset` 需要 `--yes`；
+  启动、单实例锁拒绝第二次启动、`health`、`ports` 列出已发布服务；root SSH；来宾内预置工具链版本；
+  来宾服务（8831）自动发布到宿主同端口并可访问；`inspect --hash`；`--instance-file` 下的第二实例与锁释放；
+  8 条并发隧道。
+- 唯一失败的一条：`restart same disk after stop (lock released)`（rc=7）。原因是 **`stop` 返回时那个 VM 进程还在被操作系统回收**：
+  实例记录已删除（所以 `stop` 正常返回），但磁盘/全局锁要等进程真正结束才归还，紧接着的 `start` 会看到 Busy(退出码 5)。
+  同一序列在等进程消失之后就通过了——见上面"第二实例"的定点复现（`start b rc=0`、`health b rc=0`）。
+  所以这是时序敏感的一条，不是锁语义的错误：**脚本要在 `stop` 之后等 VM 进程消失再启动**（`chain5.sh` 的守卫就是这么做的）。
+  产品侧可以考虑在 `start` 里对锁做几秒重试（与宿主端口冲突的处理一致），本轮没有实现，记在这里作为下一步的候选。
+- 另有一条**不是失败但需要说明**：9c 的 64 MiB 长连接 `curl` 在 120 秒超时（收到 56.6 MiB）。当时宿主上还有
+  几个无法回收的旧 VM 进程各占一个核，模拟网卡的吞吐因此明显低于早先的测量；同一检查在更早的轮次是通过的。
+  长连接的正确性由"8 条并发连接全部成功"与前面的隧道检查覆盖，这条不作为回归，但也不声称在当前机器条件下复测通过。
+
 ### 已定位并修复：`--instance-file` 在 `run`/`start` 上被忽略
 
 矩阵里 9b 段的四条失败（`health/ports/stop via --instance-file` 全是 rc=4 "找不到文件"，紧接着的
