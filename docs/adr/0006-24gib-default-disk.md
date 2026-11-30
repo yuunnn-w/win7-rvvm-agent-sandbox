@@ -6,7 +6,7 @@
 应当重新审视这个默认值而不是让用户手动扩容。" 本轮（0.4.0）就是那次触发：
 
 - `image/agent-dev-packages.txt` 从 248 条扩到 405 条，解析后从 1340 个包到 **2009 个包**；
-- Node 的两层（全局 CLI + 53 个前端库的离线 npm 缓存）再加约 0.5 GB；
+- Node 的两层（全局 CLI + 51 个前端库的离线 npm 缓存）再加约 0.5 GB；
 - 实测同一条流水线：打包出的 16 GiB 模板 `guest_fs_used_bytes` = **11.90 GiB**（0.3.1 是 11.10 GiB），
   而工作盘首次启动还要按 `AGENT_SWAP_MIB` 建一个 2 GiB 的 swapfile → 已用约 **13.9 GiB**。
 

@@ -419,7 +419,6 @@ shfmt
 yamllint
 check-jsonschema
 datamash
-perl-image-exiftool
 include-what-you-use
 gcovr
 lcov
@@ -427,6 +426,11 @@ uncrustify
 astyle
 cmake-extras
 sqlite-analyzer
+# yq 在 Alpine 里有两个包：yq-go（mikefarah/yq，命令名 yq）与 yq-python。装前者。
+yq-go
+# 不装 perl-image-exiftool：这个包在 v3.24 riscv64 的 .apk 里没有任何 /usr/bin 入口
+# （实测 tar 列表里没有可执行文件，来宾里也找不到 exiftool 命令），只有一个 Perl 模块。
+# 要读图片元数据就 `perl -MImage::ExifTool`，或者以后给它加一个包装脚本。
 
 # 数据与统计（离线可用，无常驻进程）
 R

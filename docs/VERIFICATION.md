@@ -585,35 +585,39 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 - 内核与固件不变（`linux-6.18.65`，`fw_payload.bin 2026.01`），本轮没有改任何内核开关。
 - 发行版快照不变：Alpine **v3.24** riscv64，TUNA 的 main+community。
 - 预置清单：`image/agent-dev-packages.txt` **405 条**，`image/check-packages.py` 对 v3.24 索引全部解析通过；
-  新增 `image/agent-npm-packages.txt`（9 条，全局 CLI）与 `image/agent-npm-offline.txt`（53 条，前端库），
+  新增 `image/agent-npm-packages.txt`（9 条，全局 CLI）与 `image/agent-npm-offline.txt`（51 条，前端库），
   同一个脚本按 `name@version` 的 **tarball URL 逐个 HEAD**，两个 registry（npmjs 与 npmmirror）都验证过。
 
 ### 镜像规模（实测，同一条流水线）
 
 | 项 | 值 |
 |---|---|
-| provisioning 解析并安装 | **2009 个包 / 6125.3 MiB**（上一版是 1340 / 5103.7 MiB） |
+| provisioning 解析并安装 | **2001 个包**（上一版 1340）。中间那一次带 php84 与 php85 两层时是 2009，去掉重复的 PHP 层后是 2001 |
 | Node 全局 CLI | 9 个，实测版本：eslint 10.16.0、prettier 3.10.1、**tsc 7.0.2**、vite 7.3.8、tsx 4.23.15、nodemon 3.1.14、c8 12.0.0、ncu 23.1.1、http-server 14.1.1；旧一轮的 ts-node 被撤销（清单是唯一真相） |
-| Node 离线缓存 | `/root/.npm` 实测 **511 MB**（53 个库连同依赖，509 个包一次装完用时 2 分钟，在 qemu-user chroot 里） |
-| 版本记录 | `/etc/agent-packages.txt`(2009) / `/etc/agent-npm-packages.txt`(9) / `/etc/agent-npm-offline.txt`(53) |
-| 模板文件 | **24 GiB 逻辑 / 13 GB 分配**；`fs_total=24.00 GiB`，**`fs_used=12.49 GiB`**，打包时 `cp: error` 计数 = 0 |
-| 容量门禁算术 | 工作盘首启再加 2 GiB swapfile → 已用 **14.49 GiB**，120% = **17.39 GiB** > 16 GiB ⇒ 16 GiB 开不了机；24 GiB 通过（`docs/adr/0006`） |
-| PE | `e3056b6e0585138e3b96e595e35375e2636e8eaf022afb3c20646da7aedd1e2c`（5,549,056 字节，HEAD `ff39719`；PHP 修正后的最终 PE 见本节末尾）；本机 `--version` 实测输出 `agent-vm 0.4.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll` |
+| Node 离线缓存 | `/root/.npm` 实测 **473 MB**（51 个库连同依赖；Tailwind 钉到 3.4.17 之后比 4.x 少了 lightningcss/oxide 那套原生包） |
+| 版本记录 | `/etc/agent-packages.txt`(2001) / `/etc/agent-npm-packages.txt`(9) / `/etc/agent-npm-offline.txt`(51) —— 来宾里实测 `cli=9 offline_list=51 cache=473MiB` |
+| 模板文件 | **24 GiB 逻辑 / 13 GB 分配**；`fs_total=24.00 GiB`，**`fs_used=12.45 GiB`**，打包时 `cp: error` 计数 = 0；SHA-256 `21d044d3fc192238902333bfd6633ea3f2618f788fdb04fd1573f41e1cb79ded`，复制到 Windows 后两侧哈希逐字节一致 |
+| 容量门禁算术 | 工作盘首启再加 2 GiB swapfile → 已用 **14.45 GiB**，120% = **17.34 GiB** > 16 GiB ⇒ 16 GiB 开不了机；24 GiB 通过（`docs/adr/0006`）。来宾里 `df -h /` = `24G 15G 9.6G 60%` |
+| PE | `e3056b6e0585138e3b96e595e35375e2636e8eaf022afb3c20646da7aedd1e2c`（5,549,056 字节，HEAD `ff39719`；此后只有清单/文档改动，重新构建出的 PE 字节相同）；本机 `--version` 实测输出 `agent-vm 0.4.0`；导入表只有 `ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll` |
 | 门禁 | `cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **39 项全过** |
 
-### 各阶段结果（`test/chain24.sh`，PE `e3056b6e…` + 模板 `d33e8ac3…`）
+### 各阶段结果（`test/chain24.sh`，一条链按顺序跑，PE `e3056b6e…` + 最终模板 `21d044d3…`）
 
 | 阶段 | 结果 |
 |---|---|
-| `caps-check.sh`（能力门槛） | **17 PASS / 1 FAIL**，与 0.3.1 同一份清单：TUN/bridge/veth/WireGuard、`iptables -t nat` MASQUERADE、`ip_forward`、loop、swap 第一次与第二次启动都启用、编译链可用。来宾内 `pkgs=2009`、`fs_used=15G`（含 2 GiB swapfile）、`swap_mib=2097148`。唯一 FAIL 仍是那条已知限制：装 NAT 规则会间歇打断承载命令的 SSH 连接（见 0.3.1 的"一次追因"） |
-| CLI 契约矩阵 | **`sh run-cli-checks.sh` rc=0，PASS=44 / FAIL=0**。新断言都在里面：`version reports 0.4.0`、无参数首启写出的 ini 里 `disk_size_gib = 24`、`create` 出 24 GiB 工作盘、`refuse undersized disk`（`--disk-size-gib 1`）、`inspect` 报 used、backup/verify/restore/reset、单实例锁、`--instance-file`、**同盘 stop→start**、8 条并发、64 MiB 长连接、UDP 映射、`--ephemeral` 清理 |
-| 工具清单（矩阵第 7 段，真实来宾） | 逐项输出版本：`python`/`python3` = 3.14.10、`pip` 26.1.2、`uv` 0.11.19、`ruff` 0.15.15、black 26.3.0、mypy 1.19.1、flake8 7.3.0、pylint 4.0.5、pytest 9.0.3、ipython 9.14.1、poetry 2.3.3、twine 6.1.0、mkdocs 1.6.1、sphinx-build 9.1.0、dask 2026.3.0；`node` 24.22.3、`tsc` 7.0.2、eslint 10.16.0、prettier 3.10.1、vite 7.3.8、c8 12.0.0、ncu 23.1.1、http-server 14.1.1、esbuild 0.27.1、pnpm 11.29.0、yarn 1.22.22；`cargo-audit` 0.22.1、`cargo-deny` 0.18.6、`cargo-nextest` 0.9.110、rust-analyzer 2026.06.08、just 1.48.1、hyperfine 1.20.0、mdbook 0.5.3、taplo 0.10.0、watchexec 2.3.2；golangci-lint 2.5.0、staticcheck 2026.1、gotestsum、gojq 0.12.19；ruby 3.4.13 + Bundler 2.6.9 + RSpec 3.13；`php` 8.5.13 + phpunit 11.5.55；`gh` 2.97.0、glab 1.100.0、lazygit 0.48.0、pre-commit 4.6.0、datamash 1.9。`python-imports` = **all-ok**（60+ 个模块一次导入通过），`py3-count` = 551 |
-| `final-check.sh` | **rc=0**：`start` **12 秒**就绪、22 与 8831 published、来宾 `c-ok`/`go-ok`、宿主 `curl` 200、`stop` **5 秒** |
-| `probe-serial.sh`（同盘 stop→start） | **rc=0**：`attempt 1: accepted (+15s)`，`health` 通 |
-| `reboot-check.sh` | **rc=0**：`/sbin/reboot` → **28 秒**回来，`boot_id` `4f7e67fc… → 699b45a0…`，`boots=2`，二次引导横幅存在，之后 `stop` rc=0、无残留 |
-| `stability-check.sh`（CYCLES=2） | **rc=0**：backup（24 GiB 逻辑，`sha256=a46ecda2…`）→ `verify rc=0` → `restore rc=0` → `start-after-restore rc=0` → 来宾 `restored-boot-ok`；2 次启停 `up=22/18s`、`down=8/9s`，全部 `lingering_vm=no`，`start 失败=0 超过30s=0` |
+| `ecology-check.sh`（语言生态离线实测） | **69 PASS / 2 FAIL** —— 两条 FAIL 都是脚手架自己的问题（见下面"语言生态实测"），复测已闭合 |
+| `caps-check.sh`（能力门槛） | **17 PASS / 1 FAIL**：TUN/bridge/veth/WireGuard、`nft` 与 `iptables -t nat` 的 MASQUERADE、`ip_forward`、loop、编译链，以及 **swap 在第一、第二次启动同一张盘时都启用**（`swap_mib=2097148`）。唯一 FAIL 仍是 0.3.1 记录的那条已知限制（装 NAT 规则会间歇打断承载命令的 SSH 连接），不是内核缺能力。来宾内 `pkgs=2001`、`fs_used=15G` |
+| CLI 契约矩阵 | **`sh run-cli-checks.sh` rc=0，PASS=44 / FAIL=0**：`version reports 0.4.0`、无参数首启写出 `disk_size_gib = 24`、`create` 出 24 GiB 盘、`refuse undersized disk`（rc=3）、`inspect` 报 used、backup→verify→restore→reset、单实例锁、`--instance-file` 两种顺序、**同盘 stop→start**、8 条并发、64 MiB 长连接、UDP 映射、`--ephemeral` 不留副本、状态清理 |
+| 工具清单（矩阵第 7 段，真实来宾） | `python`/`python3` = 3.14.10，`python-imports` = **all-ok**（60+ 模块一次导入通过），`py3-count` = 551；`php` 与 `php85` 同为 **8.5.13**（只剩一层）+ phpunit 11.5.55；`go` 1.26.11 + golangci-lint 2.5.0 + staticcheck 2026.1 + gotestsum + gojq；`tsc` 7.0.2 + eslint 10.16.0 + prettier 3.10.1 + vite 7.3.8 + c8 + ncu + http-server + esbuild 0.27.1 + pnpm 11.29.0；cargo-audit/deny/nextest + rust-analyzer + just + hyperfine + mdbook + taplo + watchexec；ruby 3.4.13 + rspec 3.13；`gh` 2.97.0、pre-commit 4.6.0、glab、lazygit、datamash 1.9 |
+| `final-check.sh` | **rc=0**：`start` **26 秒**就绪（前面刚做过 restore，页缓存是冷的；同脚本在上一轮是 12 秒）、22 与 8831 published、来宾 `c-ok`/`go-ok`、宿主 `curl` **200**、`stop` **8 秒** |
+| `cross-check.sh` | **rc=0**：C→Windows PE 通过 `win7-check`（`WaitOnAddress`/`ProcessPrng`/`GetSystemTimePreciseAsFileTime` 仍在被拒清单里）、CMake 工具链文件、C→x86_64 glibc 静态 ELF 在 `qemu-x86_64` 里跑通、Rust→`x86_64-unknown-linux-musl`、Go→linux/windows（`cross-go-ok`）、`agent-cross` chroot 入口正常 |
+| `probe-serial.sh`（同盘 stop→start） | **rc=0**：`attempt 1: accepted (+27s)`，`health` 通，日志里 `Linux version` 计数 = 1 |
+| `reboot-check.sh` | **rc=0**：`/sbin/reboot` → **36 秒**回来，`boot_id` `2ae266b2… → 5fad045e…`，`boots=2`，二次引导里能干活（`rebooted-ok`、含一次 C 编译的 `reboot-cc-ok`），之后 `stop` rc=0 |
+| `stability-check.sh`（CYCLES=2） | **rc=0**：backup（24 GiB 逻辑，`sha256=0c805c29…`）→ `verify rc=0` → `restore rc=0` → `start-after-restore rc=0` → 来宾 `restored-boot-ok`；2 次启停 `up=22/18s`、`down=8/8s`，全部 `lingering_vm=no`，`start 失败=0 超过30s=0` |
 
-### 本轮实测出来的四个缺陷（都已修，不掩盖）
+同一份 PE 在上一版模板 `d33e8ac3…`（还带着重复的 PHP 层）上跑过同样的链，结论一致（`final` 12 秒 / `stop→start` +15 秒 / `reboot` 28 秒 / stability 2 循环 rc=0 / caps 17 比 1）。两版镜像的差别只有 PHP 层与 npm 缓存内容，不涉及宿主代码。
+
+### 本轮实测出来的六个缺陷（都已修，不掩盖）
 
 1. **`@vitejs/plugin-react` 与 vite 7 的 peer 冲突**：第一次灌 npm 缓存时 `ERESOLVE` 失败——plugin-react 6.x 只接受
    `vite ^8`，而 vite 8 换用 rolldown，npm 上没有 `linux-riscv64-musl` 的原生绑定（来宾里启动即
@@ -627,6 +631,18 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 4. **测试脚本自己的 rc 被管道吃掉**：`out=$(cmd 2>&1 | tail -1); rc=$?` 取到的是 `tail` 的退出码，
    于是失败的检查也会"通过"。已改成先取完整输出再裁，rc 来自命令本身。同时把清单里 `go --version`
    拿不到版本的问题改成 `--version` 失败就退回 `version`（那一列之前是空白，容易被误读成没装）。
+5. **Tailwind 4 在这台机器上跑不起来**：来宾里 `vite build` 的真实报错停在
+   `node_modules/lightningcss/node/index.js:20` —— Tailwind 4 的核心是 lightningcss（Rust 原生绑定），
+   npm 上它只发布 11 个平台，没有 `linux-riscv64`，也没有 WASM 回退；`@tailwindcss/oxide` 虽然带
+   `oxide-wasm32-wasi`，整条 v4 管线仍然要 lightningcss。样式链因此钉到 **tailwindcss@3.4.17**
+   （纯 JS + postcss/autoprefixer，实测能构建）。同类判断见上面第 1 条：`vite` 钉 7、`next`/`electron` 不装。
+6. **`mkdir -p "$W"/{c,cpp,…}` 在来宾里不生效**：BusyBox ash 没有花括号展开，于是只建了一个名字叫
+   `{c,cpp,…}` 的目录，后面所有 fixture 写入都失败——一次表现为 17 条"找不到文件"的 FAIL，看起来像
+   镜像坏了，其实是脚手架用了 bash 特性。改成显式列目录；这类问题在真机上只能靠"错误信息里带完整路径"
+   才看得出是谁的错，所以现在 `run` 会保留最后三行输出。
+
+另外记一条上游差异：`php84-opcache` 存在，**`php85-opcache` 在 v3.24 索引里没有**——
+门禁 `image/check-packages.py` 在构建前就把它拦下了（这正是加这个门禁的目的）。
 
 ### 语言生态实测（`test/ecology-check.sh` + `ecology-guest.sh`）
 

@@ -168,7 +168,7 @@ cargo +nightly-2026-11-28 build --release \
   `apk fix <包>`、`apk add <已装过的包>`。它不提供"装新包"的能力。
 - **Node**：分两层。全局 CLI（`eslint`、`prettier`、`tsc`（TypeScript 7）、`vite` 7、`tsx`、
   `nodemon`、`c8`、`ncu`、`http-server`）装在 `/usr/local`；前端项目库（react、vue、svelte、
-  tailwind 3、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 52 个，连同依赖）**不预铺
+  tailwind 3、zustand、redux-toolkit、axios、zod、vitest、mui、antd…共 51 个，连同依赖）**不预铺
   node_modules**，而是灌进 npm 的离线缓存。项目里这样用：
 
   ```sh

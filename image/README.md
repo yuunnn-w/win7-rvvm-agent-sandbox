@@ -49,7 +49,7 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 ## 预置规模
 
 清单 **405 条**（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败），
-外加 **9 条 npm 全局 CLI** 与 **53 条 npm 前端库**。
+外加 **9 条 npm 全局 CLI** 与 **51 条 npm 前端库**。
 实测规模（0.4.0 那条构建流水线，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **2009 个包 / 6125.3 MiB**；
 provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库与 npm 离线缓存后 rootfs 约 **13 GB**
 （其中 `/opt/agent-apk-cache` 2.2 GB、`/root/.npm` 511 MB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、
