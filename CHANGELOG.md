@@ -78,6 +78,12 @@
   使用文件控制台模式时创建父目录，后端错误也会带上具体路径，并补了单元测试（嵌套目录被创建、日志文件本身
   不动、stdio 模式不创建）。顺带暴露：`check-core.sh` 只编 no-default-features，`engine` 里的类型错误要等到
   完整构建才发现——`backend()` 收 `&str`，`format!` 的结果要取引用。
+- **已知限制（本轮确认，未改设计）**：默认串口日志是 `<当前目录>/logs/serial.log`，**按目录而不是按工作盘命名**。
+  同一目录里跑多张盘时，它们共用一份日志：后开的 VM 会截断前一台的日志，若前一台还占着文件，
+  后开的会报 `file serial initialization failed for console log …`（现在这条错误会带上路径）。
+  要分别留日志就显式传 `--console-log <每个盘的目录>/serial.log`（所有验证脚本都这样用）。
+  更合适的默认值可能是 `<disk>.serial.log`（与 `.instance.json`/`.ports.json` 同族），但那会改变已有约定，
+  留给后续版本决定。
 - **VM 进程在来宾关机后自己结束**：Windows 上实测一个已经 `reboot: Power down` 的来宾会留下宿主进程——实例记录已删、常驻约 12 MB、一个线程占满一个核，`taskkill /F` 与 `Stop-Process -Force` 都结束不了它（返回"没有此进程的实例正在运行"），而它仍占着磁盘锁与全局锁，于是下一次 `start` 报 Busy（退出码 5）。`run` 路径现在在释放虚拟机之后调用 `platform::terminate_self` 直接向操作系统结束进程（Unix 仍走普通退出）。见 `docs/TROUBLESHOOTING.md`。
 
 
