@@ -164,15 +164,21 @@ cargo +nightly-2026-11-28 build --release \
 预置分两个层次，界限要写清楚，否则容易误以为"断网什么都能装"：
 
 - **系统包（apk）**：`image/agent-dev-packages.txt` 里的东西已经装进文件系统，运行期不需要网络。
+  0.4.1 把 C/C++ 与科学计算的常用件补上了：POCO、RocksDB、ASio/RapidJSON/cxxopts/inja/cereal/msgpack/libwebsockets、
+  FLINT/nlopt/GLPK/PARI/udunits（GDAL/HDF5/NetCDF/OpenBLAS/SuiteSparse/ARPACK/FFTW/Armadillo/Eigen/oneTBB/VTK
+  本来就在盘上，只是之前没人说清），以及 Python 侧的 xarray/GDAL 绑定/reportlab/textual/cython/maturin。
+  **C/C++ 调试能力**：clang 的 ASan/UBSan 靠 `compiler-rt` 现在是可用的（`-fsanitize=address` 实测能报出堆越界）；
+  这个发行版的 **gcc 不带 libasan/libubsan**，所以 GCC 路线的 sanitizer 不可用——要 sanitizer 就用 clang。
+  C++ 测试框架除 gtest/gmock 外补了 Catch2 3 与 doctest。
   另外 `/opt/agent-apk-cache` 存了每个已装包的 `.apk` 与本地索引，所以误删文件可以离线修：
-  写法要说准——本地索引是 `apk index` 生成的、没有签名，所以必须带 `--allow-untrusted`：
-
   ```sh
-  apk fix --no-network --allow-untrusted <包>
+  apk fix --no-network <包>
   ```
 
-  实测过两种写法：不带这个标志时 apk 打印 `(1/1) [APK unavailable, skipped]`，删掉的文件不会回来；
-  带上之后同一个包被重装回来（`/usr/lib/lua/5.4/cjson.so`，30688 字节）。
+  **0.4.1 起这条不需要任何额外标志**：构建期给本地索引签了名（密钥对随仓库固定在 `image/keys/`，
+  签名确定，不影响模板可复现）。0.4.0 及之前的镜像里索引没签名，同一个命令必须写成
+  `apk fix --no-network --allow-untrusted <包>`——实测不带标志时 apk 打印 `(1/1) [APK unavailable, skipped]`，
+  文件不会回来。两种写法在 0.4.1 上都可用，所以验收脚本先试不带标志的那个。
   它仍然不提供"装新包"的能力——缓存里只有清单里那些包。
 - **Node**：分两层。全局 CLI（`eslint`、`prettier`、`tsc`（TypeScript 7）、`vite` 7、`tsx`、
   `nodemon`、`c8`、`ncu`、`http-server`）装在 `/usr/local`；前端项目库（react、vue、svelte、

@@ -468,8 +468,9 @@ gdal-dev
 # 调试、测试与 sanitizer 运行时。0.4.0 的实测缺口：这个发行版的 gcc 不带 libasan/libubsan，
 # clang 的 ASan/UBSan 需要 compiler-rt；C++ 测试框架此前只有 gtest。
 compiler-rt
-libc++
-libc++-dev
+# 不装 libc++/libc++-dev：它要 so:libunwind.so.1 由 llvm-libunwind 提供，而清单里的 libunwind-dev
+# 是 GNU libunwind，两者互斥（实测 apk 直接拒绝解析）。这台机器上 C++ 走 musl + libstdc++，
+# libc++ 不是必要路径；真要 libc++，就得把 libunwind-dev 换成 llvm-libunwind-dev 再重新验收。
 catch2-3
 doctest-dev
 gdb-dashboard
@@ -486,6 +487,7 @@ pgcli
 mycli
 litecli
 # Python 科学 / 报表 / 扩展开发。py3-xarray 配已有的 HDF5/NetCDF，py3-gdal 配已有的 GDAL，
+# （不装 py3-brotlipy：aiohttp 已经依赖 py3-brotli，两者互斥，实测 apk 拒绝解析。）
 # cython + maturin 是从这台机器上写 C/C++/Rust Python 扩展的路径。
 py3-xarray
 py3-gdal
@@ -494,7 +496,6 @@ py3-textual
 py3-orjson
 py3-zstandard
 py3-lz4
-py3-brotlipy
 py3-pytest-benchmark
 py3-fakeredis
 cython
