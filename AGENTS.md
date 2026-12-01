@@ -72,6 +72,13 @@ python3 image/check-packages.py
 `tests/test_guest.py` 需要 Linux procfs（`/proc/net/tcp`、`/proc/*/fd`、`boot_id`），在其他平台自动跳过；CI 的 core 作业必须实际执行它。`check-core.sh` 会探测可用的解释器，因为 Windows 的 `python3` 只是 Store 占位程序。
 `image/check-packages.py` 需要网络（下载 Alpine 官方 riscv64 索引）：预置清单里任何失效包名都会在这里失败，而不是拖到模板构建时。改 `image/agent-dev-packages.txt` 必须跑它。
 它同样校验两份 npm 清单（`agent-npm-packages.txt` 全局 CLI、`agent-npm-offline.txt` 前端库缓存），按 `name@version` 的 tarball URL 逐个 HEAD。
+
+**名字门禁证明不了"一套清单能一起装"。** 还要跑 `image/check-resolvable.sh`（在配好仓库的 riscv64 环境里
+`apk add --no-cache --simulate` 整份清单）。0.4.1 就是靠它才不再浪费构建：`libc++` 要 llvm-libunwind，
+与清单里的 GNU `libunwind-dev` 互斥；`py3-brotlipy` 与 aiohttp 依赖的 `py3-brotli` 互斥。
+构建脚本（`build-wsl/build-041.sh` 这类）在 K1 之前先跑它，两秒就能拒绝。
+另外：`provision-agent-dev.sh` 现在会给离线仓库的索引签名（密钥在 `image/keys/`），所以构建脚本要把
+`image/keys/agent-vm-repo.rsa{,.pub}` 复制进 `$ROOTFS/tmp/`，否则它会打印 WARNING 并留下未签名索引。
 **门禁能证明"这个版本存在"，证明不了"这套组合能解析"**：0.4.0 第一次构建就是在灌缓存时 ERESOLVE 失败——
 `@vitejs/plugin-react` 6.x 的 peer 只接受 vite ^8，而 vite 8 在 riscv64 上没有 rolldown 原生绑定。
 所以钉版本时要连带 peer 一起看，冲突会在 provisioning 里 loudly 失败（`set -eu`），不会被吞掉。

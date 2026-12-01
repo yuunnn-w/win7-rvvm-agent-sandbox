@@ -724,6 +724,89 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 公钥装进 `/etc/apk/keys`。改动只有几行，但会让整轮验收重来一遍（镜像变了）。当前状态是
 "能力可用、写法要带标志"，文档按实测写清了；下一轮改镜像时顺手做掉。
 
+## 0.4.1（2026-12-01 中午）：把"够不够用"变成实测问题，然后补真实空洞
+
+环境同上：Windows 10/11 宿主 + WSL2 构建链 + 真实 RVVM 来宾；运行目录 `D:\agent-vm-e41`（未压缩）。
+**不是真实 Win7 SP1。**
+
+### 固定输入
+
+- 内核、固件、发行版快照都没动（`linux-6.18.65`、`fw_payload.bin 2026.01`、Alpine v3.24 + TUNA）。
+- 清单 405 → **457 条**。两道门禁：`image/check-packages.py`（名字与 npm pin）与新增的
+  `image/check-resolvable.sh`（在 chroot 里 `apk add --no-cache --simulate` 整套预解析）→
+  `resolvable: 457 package names resolve together`。
+- Node：9 个全局 CLI 不变；`agent-npm-offline.txt` 51 → **71 条**（express 5、fastify、socket.io、ws、pg、
+  ioredis、ajv、yup、dompurify、marked、jest、supertest、chart.js、echarts、d3 + `@types/*`）。
+
+### 镜像规模（实测）
+
+| 项 | 值 |
+|---|---|
+| provisioning | **2114 个包 / 6401.5 MiB**（0.4.0 是 2003 / 6131.6 MiB；本轮 +111 个包） |
+| npm 离线缓存 | `/root/.npm` = **555 MB**（0.4.0 是 473 MB） |
+| 模板 | 24 GiB 逻辑，`fs_used` **12.92 GiB**；工作盘 + 2 GiB swap = 14.92 GiB，120% = **17.90 GiB** ≤ 24 GiB ✓ |
+| 模板 SHA-256 | `eaef7639584a32a281030d740dcdd24d4c7d56938afb4b435a371f2e9f66e0e6`（WSL 与 Windows 副本逐字节一致） |
+| PE | `321b1bc61b76d54a210fd90ef43e3ad37b14e1f822166f8c1553537e5e155c3d`（5,549,056 字节）；本机 `--version` = `agent-vm 0.4.1`；导入表仍是 6 个 Win7 DLL，无 UCRT/VC 运行时 |
+| 门禁 | `cargo clippy --all-features --all-targets -- -D warnings` 干净；`cargo test --all-features` **39 项全过** |
+
+### 各阶段结果
+
+| 阶段 | 结果 |
+|---|---|
+| `ecology-check.sh`（语言生态 75 项 + 新增能力 25 项） | 语言生态那段 **75 PASS / 0 FAIL**；新增能力那段第一次是 23/1（我的 fixture 让 actionlint 找不到 git 项目根），修好 fixture 后用 `eco-new-only.sh` 单独重跑：**25 PASS / 0 FAIL**。下表写的是重跑后的实测 |
+| `run-cli-checks.sh`（CLI 契约矩阵） | **rc=0，PASS=44 / FAIL=0**。第 7 段的清单改到独立文件 `guest-inventory.sh`（先 `sh -n` 自检再去 CR），覆盖 130+ 个命令的版本与 `python-imports all-ok (66 modules)` |
+| `caps-check.sh`（能力门槛） | **17 PASS / 1 FAIL**，仍是 0.3.1 起记录的已知限制（NAT 规则间歇打断承载命令的 SSH 连接）。来宾内 `total-packages=2114`、swap 在第一/第二次启动都启用 |
+| `final-check.sh` | **rc=0**：`start` **12 秒**、22 与 8831 published、来宾 `c-ok`/`go-ok`、宿主 `curl` **200**、`stop` **5 秒** |
+| `cross-check.sh` | **rc=0**：C→Windows PE 过 `win7-check`（`WaitOnAddress` 仍链接期失败）、CMake 工具链、x86_64 musl/glibc、Rust musl 目标、Go linux/windows |
+| `probe-serial.sh` | **rc=0**：`attempt 1: accepted (+15s)`，日志里 `Linux version` 计数 = 1 |
+| `reboot-check.sh` | **rc=0**：**20 秒**回来，`boot_id` 变化，`boots=2`，二次引导里 `rebooted-ok` + `reboot-cc-ok` |
+| `stability-check.sh`（CYCLES=2） | **rc=0**：backup（`sha256=9bb0b832…`）→ verify → restore → `restored-boot-ok`；两次启停 `up=13/10s`、`down=5/4s`，全部 `lingering_vm=no` |
+
+### 新增能力的实测（这一节是本轮的重点：不查"包在不在"，查这条路走不走得通）
+
+| 能力 | 来宾里实测 |
+|---|---|
+| clang 的 ASan | `==6708==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x000bca650034`（0.4.0 里连链接都过不去） |
+| clang 的 UBSan | `ub.c:1:39: runtime error: division by zero` |
+| GCC 的 sanitizer | **不可用，且不是我们能改的**：这个发行版的 `gcc` 包里根本没有 `libasan`/`libubsan`（`.apk` 内 0 处匹配），链接报 `cannot find -lasan`。文档写清"要 sanitizer 用 clang" |
+| clang + OpenMP | 用盘上已有的 libgomp：`clang -fopenmp=libgomp -I"$(gcc -print-file-name=include)"` 编译并运行成功。**没有**装 `openmp` 包——它要额外带 37 MiB 的第二套 LLVM 运行时（`llvm18-libs`），不划算 |
+| Catch2 3 / doctest | `All tests passed (1 assertion in 1 test case)` / `[doctest] Status: SUCCESS!` |
+| POCO | `poco-json=42`（pkg-config 的 `PocoJSON`） |
+| ASio | 真的 bind 到一个临时端口：`asio-ok port=39067` |
+| inja / rapidjson / cereal / msgpack | 四个 header-only 库各自编译并运行（分开编译：把它们塞进同一个 TU 会因 rapidjson 与 nlohmann 的 `GenericObject` 冲突而失败——这是真实约束，记在这里） |
+| RocksDB | C API 写读一遍：`rocksdb=v`（11.x 的 `rocksdb_put/get` 要显式传读写选项） |
+| nlopt | 无导数优化收敛到 `x=(3.00,-2.00) min=0.000` |
+| GLPK | 单纯形解 max 3x+2y → `glpk z=11.0`（注意默认是 min，必须 `glp_set_obj_dir(GLP_MAX)`——我第一版就栽在这） |
+| FLINT | `fmpz_gcd(2^61-1, 2^43-1) = 1`，与 2^gcd(61,43)-1 一致 |
+| udunits2 | `2 km = 2000 m` |
+| cython | `.pyx` → C → `.o` 三步都产出（`hello.c`、`hello.o`） |
+| Python 科学链 | `xarray` 数组求和=15、`gdal` 写 TIFF 并读回、`reportlab` 出 PDF、textual/orjson/zstandard/lz4/brotli/fakeredis/pytest_benchmark 一次导入 |
+| ast-grep / actionlint | ast-grep 按规则命中 `console.log(...)`；actionlint 对一个干净 workflow 返回 0，对故意写坏的（`runx:`）**报错退出** |
+| 诊断 | `iostat` 出表、`mtr --report` 出报告、`iperf3 3.20`、`socat` 传了一段文本 |
+| Node 新层 | 离线 `npm install --offline` 装出 504 个包 / 379 个顶层目录（2 分钟），并用 ajv 编译校验一个 schema：`node-ajv= true` |
+| 离线自修复 | **签名索引生效**：来宾里 `apk fix --no-network lua5.4-cjson`（不带任何标志）把删掉的 `.so` 修回来了 |
+
+### 这一轮里我自己犯的、值得记下来的错
+
+1. 清单里两组互斥（`libc++` ↔ GNU `libunwind-dev`、`py3-brotlipy` ↔ `py3-brotli`）——名字门禁查不出来。
+   于是新增 `image/check-resolvable.sh`，并在构建脚本里作为预解析步骤。
+2. 我写的 C/C++ 片段有 7 处 API 用错（POCO 的 `Var::extract<int>`、RocksDB 新签名、`nlopt_add_min_objective`、
+   `GLP_BD`/缺 `glp_set_obj_dir`、`fmpz_printf`、udunits 的类型、clang OpenMP 的 include glob）。
+   改法：在构建 chroot（同一个 rootfs、同一套编译器）里对着真实头文件试，秒级；不要用来宾反复试（40 分钟级）。
+3. 矩阵里的工具清单原本是嵌在一个单引号字符串里的多行脚本：一处 `${VAR// /,}`（bash 扩展，ash 不认）就让整个第 7 段
+   以"root SSH 登录失败"的形式炸掉。已改成独立文件 `test/guest-inventory.sh` + 先 `sh -n` 自检。
+4. **不要在阶段执行中覆盖它自己的脚本**：chain26 的矩阵就是这么炸的（bash 按偏移重读文件）。
+5. 试验残留会跟着 rootfs 进模板：一次手动 `abuild-keygen` 生成的公钥留在 `/etc/apk/keys`，被打包进了一版模板。
+   provisioning 现在会清掉不属于任何包、也不是仓库里那把的密钥。
+
+### 本轮没有做、下一轮该做的
+
+- 本地 apk 索引现在签名了（`image/keys/agent-vm-repo.rsa{,.pub}`），所以 `apk fix` 不再需要 `--allow-untrusted`。
+  0.4.0 及更早的镜像仍然需要——文档按版本写清了两种写法。
+- Go module cache（实测 12 个常用模块 = 1.0 GB）与 cargo registry（16 个 crate = 400 MB）没有预置：
+  这是"离线装新依赖"最大的结构性空缺，等有明确负载再按清单定向做。
+- `libc++` 需要 `llvm-libunwind`，与清单里的 GNU `libunwind-dev` 互斥；要换就得整体换并重新验收。
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。
