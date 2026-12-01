@@ -81,3 +81,29 @@ antd@6.7.2
 element-plus@2.14.9
 framer-motion@14.14.0
 react-hook-form@7.92.0
+# 后端与数据可视化（0.4.1 扩的一层）
+# 只挑纯 JS、riscv64 上没有原生绑定问题的：express 5 / fastify 5 / socket.io / ws / pg / ioredis /
+# ajv / yup / dompurify / marked / jest / supertest / chart.js / echarts / d3，加 TS 需要的 @types/*。
+# 没放进来的（koa、typeorm、sequelize、drizzle、kysely、vitepress、typedoc、tsup、naive-ui、primevue、
+# three、recharts、vue-router、@vueuse/core）不是不好，是这一层的成本按几百 MB 计，留给真实需求决定。
+# 也别指望 sharp、bcrypt、canvas、better-sqlite3、Prisma 引擎：它们要原生二进制，没有 linux-riscv64。
+express@5.3.0
+@types/express@5.0.6
+fastify@5.12.8
+socket.io@4.8.4
+ws@8.23.1
+@types/ws@8.18.2
+pg@8.23.1
+ioredis@6.1.0
+ajv@8.20.0
+yup@1.7.1
+dompurify@3.5.0
+marked@18.4.0
+jest@30.5.2
+supertest@7.3.2
+@types/supertest@7.2.1
+chart.js@4.6.2
+echarts@6.1.0
+d3@7.9.2
+@types/node@26.6.11
+@types/jest@30.0.0

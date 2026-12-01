@@ -25,6 +25,21 @@ if [ "${AGENT_APK_OFFLINE_CACHE:-0}" = 1 ]; then
     # shellcheck disable=SC2046
     apk fetch -q -o /opt/agent-apk-cache $(apk info)
     apk index -q -o /opt/agent-apk-cache/APKINDEX.tar.gz /opt/agent-apk-cache/*.apk
+    # 索引要签名，否则 apk 把它当不可信来源：实测未签名时运行期 `apk fix --no-network <包>` 会打印
+    # "(APK unavailable, skipped)"，删掉的文件不会回来（0.4.0 就是这样，只能带 --allow-untrusted）。
+    # 密钥对随仓库固定（image/keys/agent-vm-repo.rsa{,.pub}），签名是确定的：abuild-sign 用
+    # RSA PKCS#1 v1.5，配合 SOURCE_DATE_EPOCH 与 abuild-tar --cut，实测同一索引签两次字节相同，
+    # 所以这条不破坏模板的可复现性。构建脚本需要把这两个文件放进 $ROOTFS/tmp。
+    INDEX_KEY=${AGENT_APK_INDEX_KEY:-/tmp/agent-vm-repo.rsa}
+    INDEX_PUB=${AGENT_APK_INDEX_PUBKEY:-agent-vm-repo.rsa.pub}
+    if [ -f "$INDEX_KEY" ] && [ -f "$(dirname "$INDEX_KEY")/$INDEX_PUB" ]; then
+        cp -f "$(dirname "$INDEX_KEY")/$INDEX_PUB" "/etc/apk/keys/$INDEX_PUB"
+        abuild-sign -k "$INDEX_KEY" -p "$INDEX_PUB" -q /opt/agent-apk-cache/APKINDEX.tar.gz
+        tar tzf /opt/agent-apk-cache/APKINDEX.tar.gz | grep -q '^\.SIGN\.' \
+            || { echo "index signing produced no signature entry" >&2; exit 1; }
+    else
+        echo "WARNING: no index signing key at $INDEX_KEY; the offline repo stays untrusted and needs --allow-untrusted" >&2
+    fi
     printf '%s\n' /opt/agent-apk-cache/APKINDEX.tar.gz > /etc/apk/repositories
 else
     : > /etc/apk/repositories

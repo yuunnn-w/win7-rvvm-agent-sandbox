@@ -432,6 +432,74 @@ yq-go
 # （实测 tar 列表里没有可执行文件，来宾里也找不到 exiftool 命令），只有一个 Perl 模块。
 # 要读图片元数据就 `perl -MImage::ExifTool`，或者以后给它加一个包装脚本。
 
+# C/C++ 常用库与开发框架（0.4.1）
+# 这些是"工业软件/后端"里最常手写到的：POCO（网络+JSON+加密+HTTP server 一站式）、
+# RocksDB（嵌入式 KV）、ASio/RapidJSON/cxxopts/inja/cereal/msgpack（头文件级，几乎不占空间）。
+poco
+poco-dev
+poco-bin
+rocksdb
+rocksdb-dev
+asio
+asio-dev
+rapidjson
+rapidjson-dev
+cxxopts
+cxxopts-dev
+inja
+inja-dev
+cereal
+msgpack-cxx-dev
+libwebsockets
+libwebsockets-dev
+# 数值 / 优化 / 数论 / 单位。GDAL、HDF5、NetCDF、OpenBLAS、SuiteSparse、ARPACK、FFTW、Armadillo、
+# Eigen、oneTBB 本来就在盘上（作为依赖），这里补的是真正缺的那几个。
+flint
+flint-dev
+nlopt
+nlopt-dev
+glpk
+glpk-dev
+pari
+pari-dev
+udunits
+udunits-dev
+gdal-dev
+# 调试、测试与 sanitizer 运行时。0.4.0 的实测缺口：这个发行版的 gcc 不带 libasan/libubsan，
+# clang 的 ASan/UBSan 需要 compiler-rt；C++ 测试框架此前只有 gtest。
+compiler-rt
+libc++
+libc++-dev
+catch2-3
+doctest-dev
+gdb-dashboard
+# 网络与系统诊断（tcpdump/nmap/strace/lsof/perf/bpftrace 已有，补常用剩下的）
+socat
+sysstat
+mtr
+iperf3
+# 代码检索与 CI 校验
+ast-grep
+actionlint
+# 带补全的数据库命令行
+pgcli
+mycli
+litecli
+# Python 科学 / 报表 / 扩展开发。py3-xarray 配已有的 HDF5/NetCDF，py3-gdal 配已有的 GDAL，
+# cython + maturin 是从这台机器上写 C/C++/Rust Python 扩展的路径。
+py3-xarray
+py3-gdal
+py3-reportlab
+py3-textual
+py3-orjson
+py3-zstandard
+py3-lz4
+py3-brotlipy
+py3-pytest-benchmark
+py3-fakeredis
+cython
+maturin
+
 # 数据与统计（离线可用，无常驻进程）
 R
 R-mathlib
