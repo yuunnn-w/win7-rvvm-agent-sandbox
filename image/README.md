@@ -66,13 +66,13 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 
 ## 预置规模
 
-清单 **405 条**（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败），
-外加 **9 条 npm 全局 CLI** 与 **51 条 npm 前端库**。
-实测规模（0.4.0 那条构建流水线，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **2009 个包 / 6125.3 MiB**；
-provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库与 npm 离线缓存后 rootfs 约 **13 GB**
-（其中 `/opt/agent-apk-cache` 2.2 GB、`/root/.npm` 511 MB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、
+清单 **457 条**（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败），
+外加 **9 条 npm 全局 CLI** 与 **71 条 npm 前端/后端库**。
+实测规模（0.4.1 那条流水线，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **2114 个包 / 6401.5 MiB**；
+provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库与 npm 离线缓存后 rootfs 约 **13.5 GB**
+（其中 `/opt/agent-apk-cache` 2.4 GB、`/root/.npm` 555 MB）。交叉工具链在此之上再加：Debian mingw chroot 1.2 GB、
 x86_64 glibc sysroot 68 MB、x86_64 musl sysroot 48 MB、预置 Rust（stable + 钉住的 nightly，含 `rust-src` 与目标 std）2.0 GB。
-最终 **24 GiB** 模板文件实际占用 **12.49 GiB** 文件系统已用（raw 稀疏文件，只按写入量占盘；16 GiB 已经装不下，见 `docs/adr/0006`）。
+最终 **24 GiB** 模板文件实际占用 **12.92 GiB** 文件系统已用（raw 稀疏文件，只按写入量占盘；16 GiB 已经装不下，见 `docs/adr/0006`）。
 清单覆盖 C/C++/Fortran、Rust（含 cargo-audit/deny/edit/nextest、cbindgen、just、hyperfine、mdbook、taplo、watchexec）、
 Go（含 gopls/delve/golangci-lint/staticcheck/go-task/gotestsum/gojq）、
 Python（科学栈 scipy/matplotlib/sklearn/statsmodels/sympy/networkx/opencv/pillow/pyarrow/h5py/dask/nltk/shapely、

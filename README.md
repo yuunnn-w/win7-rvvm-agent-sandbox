@@ -83,17 +83,17 @@ scp local-file root@127.0.0.1:/root/
 
 也可使用 Xshell、Xftp、PuTTY 等标准客户端。来宾直接运行 OpenSSH shell 和 SFTP，root 使用正常 Linux 权限；**没有 `/workspace`、用户白名单、环境白名单、任务 supervisor 或自定义文件归档协议**。
 
-来宾镜像预置完整离线开发环境，因为部署的 Win7 机器不联网：清单里 **405 个包名解析为 2003 个已安装包**——
+来宾镜像预置完整离线开发环境，因为部署的 Win7 机器不联网：清单里 **457 个包名解析为 2114 个已安装包**——
 C/C++/Fortran（GCC 15.2、Clang 22.1、lld/mold、CMake/meson/ninja、cppcheck/gcovr）、Rust 1.100.1（预置 rustup，
 含 Windows 与 x86_64 Linux 目标 std）+ cargo-audit/deny/nextest/just/hyperfine/mdbook、Go 1.26 + gopls/delve/
 golangci-lint/staticcheck、Python 3.14（scipy/matplotlib/sklearn/statsmodels/dask/opencv/pyarrow、django/fastapi/
 sqlalchemy/celery、mypy/black/ruff/pytest 插件、sphinx/mkdocs/poetry）、Node 24（TypeScript 7、eslint/prettier/vite 7/
-tsx + 51 个前端库灌进 npm 离线缓存，所以项目里能 `npm install --offline` 后 `vite build`/`vitest run`）、
+tsx + 71 个前端/后端库灌进 npm 离线缓存，所以项目里能 `npm install --offline` 后 `vite build`/`vitest run`）、
 Ruby 3.4/rspec、PHP 8.5 与常用扩展/phpunit、Lua 5.4/luarocks、Perl/Mojolicious、Java 21 + Maven + Gradle、R + gnuplot，
 以及 PostgreSQL 18.7/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（装而不启）。
 运行期不需要任何网络安装，也**不为此新增任何常驻服务**（`/etc/run/default` 里没多出东西，实测过）。
 另含 `gcompat`、`podman`、`debootstrap`、`qemu` 等兼容与容器能力，以及离线自修复
-（`apk fix --no-network --allow-untrusted <包>`，实测可用）。默认工作盘 24 GiB（`docs/adr/0006`），
+（0.4.1 起 `apk fix --no-network <包>` 直接可用——本地索引在构建期签名）。默认工作盘 24 GiB（`docs/adr/0006`），
 细节与实测见 `docs/OPERATIONS.md`、`docs/VERIFICATION.md`。
 
 网络默认开启用户态 NAT：
