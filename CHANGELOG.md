@@ -1,5 +1,39 @@
 # 变更记录
 
+## 0.4.1 — 2026-12-01
+
+用户问"工具链和库够不够用"，把话说到实测为止：这一轮补的是**真实存在的空洞**，不是"再多装一点"。全部改动仍在镜像里，不新增任何常驻进程。
+
+- **C/C++ 与后端库**（清单 405 → 457 条，装机 2003 → **2114 个包**）：`poco`（网络/JSON/加密/HTTP server 一站式）、
+  `rocksdb`、`asio`、`rapidjson`、`cxxopts`、`inja`、`cereal`、`msgpack-cxx`、`libwebsockets`。
+  顺带把本来已在盘上、但之前没说清的说清楚：VTK、GDAL/GEOS/PROJ、HDF5/NetCDF、OpenBLAS/SuiteSparse/ARPACK/FFTW、
+  Armadillo/Eigen、oneTBB、libuv、hiredis、unixODBC、LMDB、OpenCV 全套（含 dnn）——它们作为依赖早就存在。
+- **数值 / 优化 / 数论 / 单位**：`flint`、`nlopt`、`glpk`、`pari`、`udunits`、`gdal-dev`。
+- **调试与测试能力（0.4.0 实测出的空洞）**：
+  - `compiler-rt` → **clang 的 ASan/UBSan 现在可用**（实测 `-fsanitize=address` 报出堆越界、`-fsanitize=undefined` 报出除零）。
+    同时记下一个不是我们能改变的事实：**这个发行版的 gcc 不带 libasan/libubsan**（`gcc` 的 `.apk` 里搜不到 libasan），
+    所以 GCC 路线的 sanitizer 不可用——要 sanitizer 就用 clang。
+  - `catch2-3`、`doctest`、`gdb-dashboard`（此前 C++ 测试框架只有 gtest/gmock）。
+- **诊断与检索**：`socat`、`sysstat`(iostat)、`mtr`、`iperf3`、`ast-grep`、`actionlint`、`pgcli`/`mycli`/`litecli`。
+- **Python 科学链**：`py3-xarray`、`py3-gdal`、`py3-reportlab`、`py3-textual`、`cython`、`maturin`、
+  `py3-orjson`/`zstandard`/`lz4`、`py3-pytest-benchmark`、`py3-fakeredis`。
+- **Node 离线层 +20**（51 → 71 项）：express 5、fastify、socket.io、ws、pg、ioredis、ajv、yup、dompurify、marked、
+  jest、supertest、chart.js、echarts、d3，加 TS 需要的 `@types/*`。npm 缓存 473 MB → **555 MB**。
+  有意没做：Go 的 module cache（实测 12 个常用模块 = **1.0 GB**）与 cargo registry（16 个常用 crate = **400 MB**）。
+- **本地 apk 索引现在签名**（`image/keys/agent-vm-repo.rsa{,.pub}` 随仓库固定）：0.4.0 的实测结论是未签名索引下
+  `apk fix --no-network` 会 `[APK unavailable, skipped]`、删掉的文件回不来；签名之后不带任何标志就能修好。
+  签名是确定的（`SOURCE_DATE_EPOCH` + RSA PKCS#1 v1.5，实测同一索引签两次哈希相同），不破坏模板可复现性。
+  `provision-agent-dev.sh` 同时会把 `/etc/apk/keys` 里不属于任何包、也不是我们这把的密钥清掉——试验留下的密钥
+  曾跟着 rootfs 进过一次构建，这次被抓到。
+- **新增门禁 `image/check-resolvable.sh`**：在 chroot 里 `apk add --no-cache --simulate` 整份清单。
+  为什么需要：`check-packages.py` 只能证明每个包名存在。这一轮第一次构建就是在 provisioning 里才撞上两组互斥——
+  `libc++` 要 llvm-libunwind，与清单里的 GNU `libunwind-dev` 互斥；`py3-brotlipy` 与 aiohttp 依赖的 `py3-brotli` 互斥。
+  两组都从清单里去掉了（C++ 在这台机器上走 musl + libstdc++，libc++ 不是必要路径），并写进清单注释。
+- **规模**：模板仍是 24 GiB 逻辑；文件系统已用 12.47 → **12.92 GiB**，工作盘加 2 GiB swap 后 14.92 GiB，
+  120% 门禁需要 17.90 GiB —— 24 GiB 通过（`docs/adr/0006` 的判断没变）。
+
+默认盘容量、网络语义、交叉链、reboot、swap 这些 0.4.0 的行为都没改；`agent-vm` 的命令行与配置文件也没有新增项。
+
 ## 0.4.0 — 2026-12-01
 
 

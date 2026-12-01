@@ -13,6 +13,17 @@
    （`agent-npm-packages.txt` 全局 CLI、`agent-npm-offline.txt` 前端库缓存，按
    `name@version` 的 tarball URL 逐个确认存在）。
 
+   这个名字门禁**证明不了一套组合可以一起装**。再加一道 `image/check-resolvable.sh`，它在配好仓库的
+   riscv64 环境里（chroot 或构建来宾）跑 `apk add --no-cache --simulate`：
+
+   ```sh
+   cp image/agent-dev-packages.txt "$ROOTFS/tmp/"
+   chroot "$ROOTFS" sh /tmp/check-resolvable.sh /tmp/agent-dev-packages.txt
+   ```
+
+   0.4.1 的两组互斥（`libc++` ↔ GNU `libunwind-dev`；`py3-brotlipy` ↔ `py3-brotli`）就是它 2 秒抓出来的，
+   否则要等到 provisioning 才失败。
+
 2. 用 `scripts/build-kernel.sh` 得到内核 `Image`。
 3. 在可联网的 riscv64 构建来宾中运行 `provision-agent-dev.sh`，它会按 `agent-dev-packages.txt` 从 `AGENT_APK_REPOSITORY` 指向的受控快照安装，并把实际完整版本写入 `/etc/agent-packages.txt`。
    同一个脚本接着装 Node 的两层：按 `agent-npm-packages.txt` 用镜像自带的 npm 装全局 CLI（前缀 `/usr/local`），
@@ -20,6 +31,13 @@
    留下的是内容寻址缓存）。两份实际版本记到 `/etc/agent-npm-packages.txt` 与 `/etc/agent-npm-offline.txt`。
    清单是唯一真相：这一层每次都先撤销上一轮的全局包再装，重复执行结果一致。
    `AGENT_NPM_SKIP=1` 跳过整层，`AGENT_NPM_REGISTRY` 换镜像（换了就要两边一致，否则运行期 `--offline` 会 ENOTCACHED）。
+
+   同一个脚本从 0.4.1 起还会给离线仓库的索引**签名**：没有签名时 apk 把本地索引当不可信来源，
+   运行期 `apk fix --no-network <包>` 会打印 `[APK unavailable, skipped]`，删掉的文件回不来。
+   所以构建时必须把 `image/keys/agent-vm-repo.rsa` 与 `.pub` 放进 `$ROOTFS/tmp/`
+   （或用 `AGENT_APK_INDEX_KEY`/`AGENT_APK_INDEX_PUBKEY` 指到别处）。密钥对随仓库固定，签名是确定的
+   （`SOURCE_DATE_EPOCH` + RSA PKCS#1 v1.5，实测同一索引签两次字节相同），不破坏可复现性；
+   provisioning 还会清掉 `/etc/apk/keys` 里不属于任何包、也不是这把的残留密钥。
 4. （做 Windows 交叉编译时）在联网构建机上运行 `image/build-mingw-chroot.sh "$ROOTFS/opt/debian-mingw"`，
    它会 debootstrap 一个 riscv64 Debian chroot 并装上 mingw-w64 交叉链（默认只有 x86-64；
    `MINGW_I686=1` 才加 32 位。`YY_THUNKS=objs|objs+lib|none` 控制是否内置 YY-Thunks，默认 none，

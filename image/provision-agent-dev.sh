@@ -35,6 +35,15 @@ if [ "${AGENT_APK_OFFLINE_CACHE:-0}" = 1 ]; then
     if [ -f "$INDEX_KEY" ] && [ -f "$(dirname "$INDEX_KEY")/$INDEX_PUB" ]; then
         cp -f "$(dirname "$INDEX_KEY")/$INDEX_PUB" "/etc/apk/keys/$INDEX_PUB"
         abuild-sign -k "$INDEX_KEY" -p "$INDEX_PUB" -q /opt/agent-apk-cache/APKINDEX.tar.gz
+    fi
+    # /etc/apk/keys 里只留属于某个包的密钥（alpine-keys 的那两把）加上我们自己的签名公钥。
+    # 之前手动试验生成的密钥会一直留在 rootfs 里，跟着模板发布出去——它的私钥并不在仓库里。
+    for k in /etc/apk/keys/*; do
+        [ -f "$k" ] || continue
+        case "${k##*/}" in "$INDEX_PUB") continue ;; esac
+        apk info -W "$k" >/dev/null 2>&1 || rm -f "$k"
+    done
+    if [ -f "$INDEX_KEY" ]; then
         tar tzf /opt/agent-apk-cache/APKINDEX.tar.gz | grep -q '^\.SIGN\.' \
             || { echo "index signing produced no signature entry" >&2; exit 1; }
     else
