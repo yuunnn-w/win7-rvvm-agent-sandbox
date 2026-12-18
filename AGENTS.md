@@ -126,6 +126,8 @@ cargo build --all-features
   有这条改动的字符串**（`strings agent-vm.exe | grep '<新加的日志文本>'`）——本轮就有过一次：矩阵跑的是没有该修复的旧二进制，
   结论被白白浪费了一轮。
 - RVVM 固定在 `src/lib.rs`、`csrc/rvvm_shim.c`、`scripts/build-rvvm.sh`，升级时同步哈希和供应链文档。
+  `build-rvvm.sh` 解包后会给 `src/util/utils.h` 的 UTF-8 解码打两处掩码补丁（`0x1F`→`0x3F`，否则中文目录下串口日志/磁盘打不开）——
+  别删，上游修好后才能删；改它要让 `build-rvvm.sh` 的 revision 标记跟着变以强制重解包。
 - 上游 RVVM 当前静态库目标的对象依赖不完整，`build-rvvm.sh` 同时生成动态目标的对象清单并检查 `elf_load` 已归档。不要退回会漏掉 `bin_objcopy` 的静态-only 命令。
 - 项目业务无 crates.io 或 C 密码库依赖。新增依赖前先确认标准库／RVVM 能否完成。
 - `unsafe` 留在 `engine` 和 `platform`，并写 SAFETY 注释。

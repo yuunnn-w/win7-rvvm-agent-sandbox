@@ -18,13 +18,34 @@ fi
 printf '%s  %s\n' "$ARCHIVE_SHA" "$ARCHIVE" | sha256sum -c -
 if [ ! -f "$SRC/.agent-rvvm-commit" ] || [ ! -f "$SRC/.agent-rvvm-revision" ] || \
    [ "$(cat "$SRC/.agent-rvvm-commit")" != "$COMMIT" ] || \
-   [ "$(cat "$SRC/.agent-rvvm-revision")" != "transparent-v2" ]; then
+   [ "$(cat "$SRC/.agent-rvvm-revision")" != "transparent-v3" ]; then
     rm -rf "$SRC"
     mkdir -p "$SRC"
     tar -xzf "$ARCHIVE" --strip-components=1 -C "$SRC"
     printf '%s\n' "$COMMIT" > "$SRC/.agent-rvvm-commit"
-    printf '%s\n' "transparent-v2" > "$SRC/.agent-rvvm-revision"
+    printf '%s\n' "transparent-v3" > "$SRC/.agent-rvvm-revision"
 fi
+# Upstream bug in src/util/utils.h (utf8_decode_code_point): the 3-byte branch masks the
+# second byte with 0x1F instead of 0x3F, and the 4-byte branch masks the third byte with
+# 0x1F instead of 0x3F. Characters whose continuation byte has bit 0x20 set (e.g. 交
+# U+4EA4 = E4 BA A4) decode to a different code point, so utf8_to_utf16() turns the path
+# into one that does not exist and rvopen() fails with ERROR_PATH_NOT_FOUND (3) — the
+# host cannot open its own serial log or disk under such a directory. Patch applied on
+# every run (idempotent) so the pinned tarball stays verifiable; drop it when upstream fixes.
+python3 - "$SRC/src/util/utils.h" <<'PY'
+import sys
+
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+# utf8_decode_code_point masks two continuation bytes with 0x1F instead of 0x3F:
+# the second byte of a 3-byte sequence and the third byte of a 4-byte sequence.
+fixed = text.replace("(str_u8[1] & 0x1FUL)", "(str_u8[1] & 0x3FUL)")
+fixed = fixed.replace("(str_u8[2] & 0x1FUL)", "(str_u8[2] & 0x3FUL)")
+if fixed != text:
+    open(path, "w", encoding="utf-8").write(fixed)
+if "str_u8[1] & 0x1FUL" in fixed or "str_u8[2] & 0x1FUL" in fixed:
+    sys.exit("rvvm utf8 decoder patch did not apply cleanly")
+PY
 case "$PLATFORM" in
     linux)
         CC=${CC:-cc}; AR=${AR:-ar}; RANLIB=${RANLIB:-ranlib} ;;

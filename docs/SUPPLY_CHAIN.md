@@ -10,6 +10,12 @@
 | Linux 源码 tar.xz | 6.18.68 | `9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b` |
 | 原型 fw_payload.bin | 上游 2026.01 推荐文件 | `8699fda87c2f7dd56f8e1261219b4889c5ee699906a76f5c82414685c6471d02` |
 
+RVVM 有一个**本地一行补丁**（`scripts/build-rvvm.sh` 在解包后幂等应用）：上游 `src/util/utils.h` 的
+`utf8_decode_code_point` 把 3 字节序列的第二字节、4 字节序列的第三字节掩码写成 `0x1F`（应为 `0x3F`），
+含 `交`（U+4EA4 = `E4 BA A4`）这类续字节带 `0x20` 位的字符的路径会被解成不存在的码点，`rvopen()` 报
+`ERROR_PATH_NOT_FOUND (3)`——宿主在中文目录（如 `交付包\`）下连自己的串口日志和磁盘都打不开。
+补丁只改这两处掩码，tarball 本身仍按上表 SHA 校验；上游修复后删掉即可。
+
 Rust 标准库构建依赖来自固定 rust-src。模板使用受控 Alpine 仓库快照和 `image/agent-dev-packages.txt` 包名清单，实际安装版本写入镜像 `/etc/agent-packages.txt`；需要审计时将该清单导出并随模板归档。
 包名有效性由 `image/check-packages.py` 校验：它下载 Alpine `v3.25` riscv64 的 main+community 索引，逐个解析清单（Alpine 的 clang/LLVM/PHP/Java 包名带版本号，写错要拖到在 riscv64 构建来宾里 `apk add` 才暴露）。
 部署机没有网络，所以清单必须自足：只在构建期取包，运行期不做任何网络安装或更新。`AGENT_APK_OFFLINE_CACHE=1` 时额外把已安装包的 `.apk` 与本地索引存入 `/opt/agent-apk-cache`，提供离线 `apk fix`／误删修复能力（修复覆盖，不是离线安装新包）。
