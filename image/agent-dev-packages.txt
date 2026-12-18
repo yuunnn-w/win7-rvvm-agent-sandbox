@@ -428,9 +428,11 @@ cmake-extras
 sqlite-analyzer
 # yq 在 Alpine 里有两个包：yq-go（mikefarah/yq，命令名 yq）与 yq-python。装前者。
 yq-go
-# 不装 perl-image-exiftool：这个包在 v3.24/3.25 riscv64 的 .apk 里没有任何 /usr/bin 入口
-# （实测 tar 列表里没有可执行文件，来宾里也找不到 exiftool 命令），只有一个 Perl 模块。
-# 要读图片元数据就 `perl -MImage::ExifTool`，或者以后给它加一个包装脚本。
+# 0.5.0：Alpine 3.25 把 exiftool 拆出了独立包（`exiftool` 依赖 `perl-image-exiftool`），
+# 装它同时得到 /usr/bin/exiftool 与 Image::ExifTool 模块。0.4.x 不装 perl-image-exiftool
+# （当时那个 .apk 里没有 /usr/bin 入口），但 0.4.1 的模块是别的包顺带拉进来的；3.25 里没人拉了，
+# 所以显式装 `exiftool`。
+exiftool
 
 # C/C++ 常用库与开发框架（0.4.1）
 # 这些是"工业软件/后端"里最常手写到的：POCO（网络+JSON+加密+HTTP server 一站式）、

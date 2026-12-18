@@ -1,5 +1,35 @@
 # 变更记录
 
+## 0.5.0 — 2026-12-19
+
+把整套固定输入升到 2026-12 的最新版，并第一次打出开箱即用的 `交付包/`（exe + 模板 + 配置 + 私钥 + README）。
+运行期语义、命令行、配置文件格式、默认盘容量（24 GiB）都没变；不新增常驻进程。
+
+- **Alpine 3.24.4 → 3.25.1**（minirootfs SHA-256 `a063c755…`）：清单 457 条按 3.25 索引重验，并在 chroot 里
+  `apk add --simulate` 整套预解析通过；`apk add` 解析为 **2115 个包 / 7051.5 MiB**（0.4.1 是 2114 / 6401.5）。
+  跟着发行版走的版本化包名：`clang22`/`llvm22`/`lld22` → **`clang23`/`llvm23`/`lld23`**（23.1.6）、
+  `openjdk21-jdk` → **`openjdk25-jdk`**（25.0.5）、`lua5.4` 及扩展 → **`lua5.5`**（5.5.1；provisioning 的约定名
+  链接同步为 `lua`/`luac`→5.5、`luarocks`/`busted`→5.5）。随发行版一起升级的还有 GCC 15.2、Node 26.15.1、
+  Python 3.14.11、Go 1.27.5、PHP 8.5.14、Ruby 4.0.10、Rust 1.100.1、PostgreSQL 19。
+- **内核 6.18.65 → 6.18.68**（仍在 6.18 LTS 线，见 ADR 0001）。kernel.org 已发布而 TUNA 尚未同步（404），
+  本轮构建改用 `cdn.kernel.org`（`AGENT_LINUX_MIRROR` 本来就是参数）。
+- **RVVM `abb3ace2` → `0056633b`**（2026-12-15 master），归档 SHA-256 `5e6fe3ec…`，`src/lib.rs` 同步。
+- **LLVM-MinGW 20261117 → 20261215**（clang 23.1.8，SHA-256 `39779934…`）；`build-win7.sh` 的 `lib/clang/23` 路径不变。
+- **Rust nightly-2026-11-28 → nightly-2026-12-18**（1.102.0-nightly；`rust-toolchain.toml`、CI/release 工作流、
+  `preseed-rustup.py` 默认值、文档同步）；预置的 stable 通道是 1.100.1。
+- **npm**：全局 CLI 4 项（eslint 10.17.0、prettier 3.10.3、typescript 7.1.2、tsx 4.23.16）与前端/后端库
+  32 项升到最新（vue 3.5.48、svelte 5.61.1、rollup 4.71.1、postcss 8.5.35、cssnano 10.2.0、framer-motion 15.0.3、
+  ky 2.3.0、jsdom 31.3.0、fastify 5.12.10、ioredis 6.2.0 …）。仍然钉住：
+  `vite` 7.3.8 / `@vitejs/plugin-react` 5.2.0（vite 8 的 rolldown 没有 linux-riscv64 原生绑定）、
+  `tailwindcss` 3.4.19（v4 需要 lightningcss 原生绑定）、**`sass` 1.109.0**——sass 2.x 虽是纯 JS，但
+  vite 7.3.8 的 `peerOptional` 只接受 `^1.70.0`，装 2.1.0 会让整层 `npm install` 直接 ERESOLVE 失败
+  （0.5.0 第一次构建实测；教训与 0.4.0 的 `@vitejs/plugin-react` 6 相同：钉版本要连 peer 一起看）。
+- **GitHub Actions**：`actions/checkout@v4` → `@v7`，`actions/upload-artifact@v4` → `@v7`。
+- **模板**：24 GiB 逻辑，文件系统已用 **13.78 GiB**（+2 GiB swap = 15.78；120% 门禁需要 18.93 ≤ 24 ✓）；
+  SHA-256 `a4d2ee98…`。**PE**：SHA-256 `c404ec26…`（5,549,568 字节，导入表仍只有 6 个 Win7 DLL）。
+- **交付包**（工作区 `交付包/`，不在仓库内）：`agent-vm.exe`、`agent-template.img`、`agent-vm.ini`
+  （4 vCPU / 4096 MiB / 24 GiB / `key = root-key.pem`）、`root-key.pem`、`README.md` 五件，复制到 Win7 机器双击即可用。
+
 ## 0.4.1 — 2026-12-01
 
 用户问"工具链和库够不够用"，把话说到实测为止：这一轮补的是**真实存在的空洞**，不是"再多装一点"。全部改动仍在镜像里，不新增任何常驻进程。

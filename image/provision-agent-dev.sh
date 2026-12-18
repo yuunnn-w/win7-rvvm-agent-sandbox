@@ -16,6 +16,16 @@ printf '%s\n%s\n' "$REPOSITORY" "$COMMUNITY" > /etc/apk/repositories
 # shellcheck disable=SC2046
 apk add --no-cache $(sed '/^[[:space:]]*#/d; /^[[:space:]]*$/d' "$PACKAGES")
 apk info -v > /etc/agent-packages.txt
+# fakeredis 2.36.0（Alpine 3.25 与 edge 都是这个版本）在 Python 3.14 + redis-py 8.2 上一构造客户端就崩：
+# _get_args_to_warn 对闭包里的 builtin method_descriptor 取 __closure__（AttributeError）。上游 2.41
+# 已经删掉这段，但 Alpine 还没升。一行兼容补丁；等发行版升到 >=2.41 后文件里找不到这行，补丁自动跳过。
+for fh in /usr/lib/python3.*/site-packages/fakeredis/_helpers.py; do
+    [ -f "$fh" ] || continue
+    if grep -q 'closure = method\.__closure__' "$fh"; then
+        sed -i 's/closure = method\.__closure__/closure = getattr(method, "__closure__", None)/' "$fh"
+        echo "patched fakeredis _get_args_to_warn for Python 3.14 ($fh)"
+    fi
+done
 # The deployment machine has no network, so keep every installed .apk plus a local
 # index inside the image when asked: `apk fix` and reinstalling deleted files then
 # work offline. This is repair coverage, not the ability to install new packages.
