@@ -54,7 +54,7 @@ csrc/rvvm_shim.c        RVVM 板卡、NVMe、串口和私有控制端口
 `guest/agent-control` 是 root 系统服务，因为发现所有用户的 socket 和处理端口冲突需要它；它**不是 SSH 登录路径**。普通 SSH/SFTP 从来宾 sshd 直接进入 Linux，不经过该代理。
 
 来宾可以交叉编译两类产物：Windows（Debian chroot 里的 MinGW-w64 + `win7-check` 审计）与
-x86_64 Linux（自带的 clang22/lld22 + 预置 sysroot，musl 静态或 glibc 动态）。chroot 与
+x86_64 Linux（自带的 clang23/lld23 + 预置 sysroot，musl 静态或 glibc 动态）。chroot 与
 sysroot 只在构建期出现，不提供任何服务或守护进程；用法见 `docs/CROSS-BUILD.md`，
 Windows 目标的规则见 `docs/WIN7-COMPAT.md`，为什么这样分层（包括明确不做的 32 位与
 嵌入式）见 `docs/adr/0005-cross-compile-topology.md`。内核线、发行版、默认容量与
@@ -121,7 +121,7 @@ cargo build --all-features
 
 ## 构建注意
 
-- Rust 固定 `nightly-2026-11-28`；Win7 使用 `x86_64-win7-windows-gnu` 和 `-Z build-std`。
+- Rust 固定 `nightly-2026-12-18`；Win7 使用 `x86_64-win7-windows-gnu` 和 `-Z build-std`。
 - 真正的构建在 WSL 的独立克隆里跑。**先 `git fetch <本地仓库> main && git reset --hard FETCH_HEAD`，构建完再确认被测二进制里
   有这条改动的字符串**（`strings agent-vm.exe | grep '<新加的日志文本>'`）——本轮就有过一次：矩阵跑的是没有该修复的旧二进制，
   结论被白白浪费了一轮。

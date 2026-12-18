@@ -7,9 +7,9 @@
 #   AGENT_DEBIAN_MIRROR=https://mirrors.tuna.tsinghua.edu.cn/debian/ \
 #     image/build-x86-linux-sysroot.sh ROOTFS
 #
-# 为什么是 clang + Debian 的 cross 包：Alpine 3.24 与 Debian trixie 的 riscv64 归档都
+# 为什么是 clang + Debian 的 cross 包：Alpine 3.25 与 Debian trixie 的 riscv64 归档都
 # 不提供 x86-64 的交叉 gcc（Debian 只有 *-amd64-cross 的运行时），而来宾自带的
-# clang22/lld22 有 X86 后端。实测（0.3.0）：用 glibc cross 包 + -fuse-ld=lld -static
+# clang23/lld23 有 X86 后端。实测（0.3.0）：用 glibc cross 包 + -fuse-ld=lld -static
 # 链出来的 C 与 C++ 程序直接在 x86_64 Linux 上跑通。
 #
 # 两条 sysroot 各自的用途，都是实测过的：
@@ -20,7 +20,7 @@
 set -eu
 ROOTFS=${1:?usage: build-x86-linux-sysroot.sh ROOTFS}
 DEBIAN=${AGENT_DEBIAN_MIRROR:-http://deb.debian.org/debian/}
-ALPINE_X=${AGENT_ALPINE_X86_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.24}
+ALPINE_X=${AGENT_ALPINE_X86_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/alpine/v3.25}
 SUITE=trixie
 GNU_SYSROOT=$ROOTFS/opt/sysroot-x86_64-linux-gnu
 MUSL_SYSROOT=$ROOTFS/opt/sysroot-x86_64-linux-musl

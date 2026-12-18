@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.request
 
-MAJOR = "v3.24"
+MAJOR = "v3.25"
 BASE = f"https://dl-cdn.alpinelinux.org/alpine/{MAJOR}"
 REPOS = ("main", "community")
 # Same default as image/provision-agent-dev.sh (npm's own registry); override with

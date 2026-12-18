@@ -2,7 +2,7 @@
 
 ## 1. 核心与代理
 
-安装 `nightly-2026-11-28` 的 rustfmt、clippy；测试代理还需要 Python 3：
+安装 `nightly-2026-12-18` 的 rustfmt、clippy；测试代理还需要 Python 3：
 
 ```sh
 sh scripts/check-core.sh
@@ -26,7 +26,7 @@ RVVM 源和固件哈希见 `docs/SUPPLY_CHAIN.md`。构建脚本同时生成静�
 安装固定 LLVM-MinGW MSVCRT 和带 rust-src 的 nightly：
 
 ```sh
-export LLVM_MINGW=/opt/llvm-mingw-20261117-msvcrt
+export LLVM_MINGW=/opt/llvm-mingw-20261215-msvcrt
 scripts/build-rvvm.sh windows
 scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 ```

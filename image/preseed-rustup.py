@@ -12,7 +12,7 @@ recording the toolchains, which needs no network.
 
 Environment:
   AGENT_RUST_STABLE       default: stable
-  AGENT_RUST_NIGHTLY      default: nightly-2026-11-28  (the pin scripts/build-win7.sh uses)
+  AGENT_RUST_NIGHTLY      default: nightly-2026-12-18  (the pin scripts/build-win7.sh uses)
   AGENT_RUST_TARGETS      default: the Windows and x86_64 Linux targets
   AGENT_RUST_DIST         default: https://static.rust-lang.org  (e.g. https://rsproxy.cn)
   AGENT_RUST_NO_CHROOT=1  place the files only, skip the rustup step (dry run)
@@ -52,8 +52,8 @@ def toolchains():
     names = []
     if conf("AGENT_RUST_STABLE", "stable"):
         names.append(conf("AGENT_RUST_STABLE", "stable"))
-    if conf("AGENT_RUST_NIGHTLY", "nightly-2026-11-28"):
-        names.append(conf("AGENT_RUST_NIGHTLY", "nightly-2026-11-28"))
+    if conf("AGENT_RUST_NIGHTLY", "nightly-2026-12-18"):
+        names.append(conf("AGENT_RUST_NIGHTLY", "nightly-2026-12-18"))
     return names
 
 

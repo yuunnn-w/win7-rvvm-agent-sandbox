@@ -46,7 +46,7 @@
    解出 Debian 的 amd64-cross glibc sysroot（C/C++ 用，包装命令默认 `-fuse-ld=lld -static`）
    与 Alpine x86_64 的 musl sysroot（只给 Rust 的 musl 目标当链接驱动），并安装
    `x86_64-linux-{gnu,musl}-gcc/g++/cc/c++` 包装命令与两份 CMake 工具链文件。来宾自带的
-   clang22/lld22 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
+   clang23/lld23 有 X86 后端，两个发行版的 riscv64 仓库都没有 x86-64 的交叉 gcc。
 6. （要 Rust 的新版本或 Windows/x86_64-Linux 目标时）在**构建机**上运行
    `python3 image/preseed-rustup.py "$ROOTFS"`：下载并解包 stable 与钉住的 nightly
    （含 `rust-src`）、Windows 与 x86_64-Linux 目标 std 到 rootfs 的 `/opt/rustup`，
@@ -66,7 +66,7 @@ AGENT_VM_DISK_SIZE_GIB=32 image/build-template.sh \
 
 ## 预置规模
 
-清单 **457 条**（`image/check-packages.py` 逐条解析 Alpine v3.24 riscv64 的 main+community 索引，包名写错在门禁就失败），
+清单 **457 条**（`image/check-packages.py` 逐条解析 Alpine v3.25 riscv64 的 main+community 索引，包名写错在门禁就失败），
 外加 **9 条 npm 全局 CLI** 与 **71 条 npm 前端/后端库**。
 实测规模（0.4.1 那条流水线，逐项见 `docs/VERIFICATION.md`）：`apk add` 把清单解析为 **2114 个包 / 6401.5 MiB**；
 provisioning 在 qemu-user chroot 中执行，含 `AGENT_APK_OFFLINE_CACHE=1` 的本地仓库与 npm 离线缓存后 rootfs 约 **13.5 GB**

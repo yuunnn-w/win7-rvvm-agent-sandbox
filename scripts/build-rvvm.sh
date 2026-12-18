@@ -3,8 +3,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 PLATFORM=${1:-linux}
-COMMIT=abb3ace2cd5a8ed7be00394212551abd630745e1
-ARCHIVE_SHA=edcfecc27461ee1caf5058802939cdabc8d50e4d45438532631b67098509bbd4
+COMMIT=0056633b9a759ec833bf4f957258f202ed5daf1f
+ARCHIVE_SHA=5e6fe3ecea9402d8c53ff3d56e78053269075f9f0ca85409bbb040d007187bee
 DEPS=${AGENT_DEPS_DIR:-"$ROOT/build/deps"}
 ARCHIVE="$DEPS/rvvm-$COMMIT.tar.gz"
 SRC=${RVVM_DIR:-"$ROOT/build/rvvm-src"}

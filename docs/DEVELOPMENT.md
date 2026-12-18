@@ -20,7 +20,7 @@ git diff --check
 ```
 
 也可以直接 `sh scripts/check-core.sh`，它会按上面的顺序执行并自动选择可用的 Python 3 解释器。`tests/test_guest.py` 启动真实的 `guest/agent-control`，需要 Linux procfs；在 Windows 或 macOS 上它跳过并给出原因，不代表网络实现通过。
-`image/check-packages.py` 下载 Alpine 官方 riscv64 仓库索引来解析 `image/agent-dev-packages.txt`，因此需要网络；离线开发可以跳过它，CI 的 core 作业会执行。Alpine 把 clang、LLVM、PHP、Java 按版本命名（`clang22`、`php83`、`openjdk21-jdk`），写错的后果是在 riscv64 构建来宾里 `apk add` 才失败，所以改清单必须同步跑这个检查。
+`image/check-packages.py` 下载 Alpine 官方 riscv64 仓库索引来解析 `image/agent-dev-packages.txt`，因此需要网络；离线开发可以跳过它，CI 的 core 作业会执行。Alpine 把 clang、LLVM、PHP、Java 按版本命名（`clang23`、`php85`、`openjdk25-jdk`），写错的后果是在 riscv64 构建来宾里 `apk add` 才失败，所以改清单必须同步跑这个检查。
 
 `publisher` 集成测试启动真实本地代理、TCP/UDP echo 服务并验证冲突作用域。测试使用端口白名单、PID 白名单和测试端口映射模拟不同来宾网络命名空间；生产环境不设置这些测试变量。
 

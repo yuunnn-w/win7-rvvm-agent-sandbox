@@ -138,7 +138,7 @@ chroot 里的编译器是 glibc 程序，来宾是 musl，因此这些命令是 
 产出 Win7 可用的 Rust 程序要走 nightly 的 tier-3 目标：
 
 ```sh
-cargo +nightly-2026-11-28 build --release \
+cargo +nightly-2026-12-18 build --release \
     --target x86_64-win7-windows-gnu -Z build-std=std,panic_abort
 ```
 
@@ -196,11 +196,11 @@ cargo +nightly-2026-11-28 build --release \
   与 `/etc/agent-npm-offline.txt`（缓存），清单源文件在 `image/`。不加版本号时 npm 会用缓存里的
   元数据挑"最新"，可能挑到一个只发布 x86 原生绑定的版本（vite 8 就是这样）——所以**写清版本**。
   想加新库就在构建期改清单重新灌缓存；`pnpm`/`yarn` 用的是各自的 store，不在这里。
-- **命令名与发行版不同 defaults**：Alpine 把多版本工具按带版本的名字装（`luarocks-5.4`、`busted-5.4`、
-  `go-task`，而且 `/usr/bin/lua` 归 Lua 5.1）。因为这份镜像里的 Lua 模块是 `lua5.4-*` 那一套，
-  provisioning 在 `/usr/local/bin` 放了约定名入口：`lua`/`luac` → 5.4，`luarocks`/`busted` → 5.4，
+- **命令名与发行版不同 defaults**：Alpine 把多版本工具按带版本的名字装（`luarocks-5.5`、`busted-5.5`、
+  `go-task`，而且 `/usr/bin/lua` 归 Lua 5.1）。因为这份镜像里的 Lua 模块是 `lua5.5-*` 那一套，
+  provisioning 在 `/usr/local/bin` 放了约定名入口：`lua`/`luac` → 5.5，`luarocks`/`busted` → 5.5，
   `task` → `go-task`。这些只是符号链接，不增加进程，也不改 PATH。
-  反过来有一个包**没有**可用入口：`perl-image-exiftool` 在 v3.24 riscv64 的 `.apk` 里不含任何
+  反过来有一个包**没有**可用入口：`perl-image-exiftool` 在 v3.24/3.25 riscv64 的 `.apk` 里不含任何
   `/usr/bin` 文件，所以清单里不装它——需要读图片元数据用 `perl -MImage::ExifTool`。
 - **没有预置的缓存**：Python 的 `pip`、Rust 的 crates.io、Go 的 module cache、Maven 的 `~/.m2`、
   RubyGems、CPAN、composer。这些项目的**依赖**要么已经以系统包形式存在（numpy/pandas/scipy、

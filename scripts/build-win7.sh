@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 FIRMWARE=${1:?usage: sh scripts/build-win7.sh /absolute/path/to/fw_payload.bin}
 FIRMWARE_SHA=${AGENT_VM_FIRMWARE_SHA256:-8699fda87c2f7dd56f8e1261219b4889c5ee699906a76f5c82414685c6471d02}
 printf '%s  %s\n' "$FIRMWARE_SHA" "$FIRMWARE" | sha256sum -c -
-LLVM_MINGW=${LLVM_MINGW:?Set LLVM_MINGW to llvm-mingw 20261117 MSVCRT}
+LLVM_MINGW=${LLVM_MINGW:?Set LLVM_MINGW to llvm-mingw 20261215 MSVCRT}
 [ -f "$ROOT/build/rvvm-windows/librvvm_static.a" ] || sh "$ROOT/scripts/build-rvvm.sh" windows
 COMPAT="$ROOT/build/llvm-win7-compat"
 mkdir -p "$COMPAT" "$ROOT/dist"

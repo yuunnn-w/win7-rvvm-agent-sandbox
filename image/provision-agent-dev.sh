@@ -7,7 +7,7 @@ set -eu
 # The target must be a riscv64 rootfs; the host may be a real riscv64 guest or an
 # emulated chroot, so ask the rootfs itself instead of the running kernel.
 [ "$(cat /etc/apk/arch 2>/dev/null)" = riscv64 ] || { echo 'rootfs is not a riscv64 Alpine rootfs' >&2; exit 1; }
-REPOSITORY=${AGENT_APK_REPOSITORY:?Set AGENT_APK_REPOSITORY to the controlled Alpine 3.24 main snapshot}
+REPOSITORY=${AGENT_APK_REPOSITORY:?Set AGENT_APK_REPOSITORY to the controlled Alpine 3.25 main snapshot}
 COMMUNITY=${AGENT_APK_COMMUNITY_REPOSITORY:-${REPOSITORY%/main}/community}
 PACKAGES=/tmp/agent-dev-packages.txt
 [ -f "$PACKAGES" ] || { echo "copy image/agent-dev-packages.txt to $PACKAGES" >&2; exit 1; }
@@ -93,10 +93,10 @@ if [ "${AGENT_NPM_SKIP:-0}" != 1 ] && [ -f /tmp/agent-npm-packages.txt ]; then
       > /etc/agent-npm-packages.txt
     printf 'npm offline cache: %s\n' "$(du -sh /root/.npm 2>/dev/null | cut -f1)"
 fi
-# Alpine 给多版本工具的名字是带版本的：/usr/bin/lua 归 Lua 5.1，Lua 5.4 的入口是 lua5.4/luarocks-5.4/busted-5.4，
-# go-task 的入口叫 go-task 而不是上游文档里的 task。这台机器上装的模块是 lua5.4-* 那一套，
+# Alpine 给多版本工具的名字是带版本的：/usr/bin/lua 归 Lua 5.1，Lua 5.5 的入口是 lua5.5/luarocks-5.5/busted-5.5，
+# go-task 的入口叫 go-task 而不是上游文档里的 task。这台机器上装的模块是 lua5.5-* 那一套，
 # 所以按约定名放几个入口（只是符号链接，不改 PATH、不多任何进程）。
-for pair in "lua lua5.4" "luac luac5.4" "luarocks luarocks-5.4" "busted busted-5.4" "task go-task"; do
+for pair in "lua lua5.5" "luac luac5.5" "luarocks luarocks-5.5" "busted busted-5.5" "task go-task"; do
     set -- $pair
     if [ -x "/usr/bin/$2" ]; then ln -sf "/usr/bin/$2" "/usr/local/bin/$1"; fi
 done

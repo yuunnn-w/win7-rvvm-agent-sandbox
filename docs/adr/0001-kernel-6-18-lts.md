@@ -9,7 +9,7 @@ virtio-net、16550A 串口上，riscv64 的模拟环境比物理硬件更挑剔�
 ## 决定
 
 - 跟 stable/longterm 的 **6.18** 线（kernel.org 标注 longterm，维护到 2027-12）。
-  升版本只升点版本：6.18.62 → 6.18.65 这种，`scripts/build-kernel.sh` 里同时更新
+  升版本只升点版本：6.18.65 → 6.18.68 这种，`scripts/build-kernel.sh` 里同时更新
   `VERSION` 与 `SHA`，`docs/SUPPLY_CHAIN.md` 同步。
 - 配置用 `defconfig` + 显式开关，全部内建（`=y`），不用模块、不用 initrd。
 - 显式 `--disable RISCV_ISA_V`：RVVM 的模拟不实现向量扩展，内核一旦在启动路径上

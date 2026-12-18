@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-only
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-VERSION=6.18.65
-SHA=c92606f956f09dc50b5a0e2af9e86763fce27ada1647de97f8d1ac8cfc95801d
+VERSION=6.18.68
+SHA=9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b
 DEPS=${AGENT_DEPS_DIR:-"$ROOT/build/deps"}
 # The pinned SHA-256 makes the download host a preference, not a correctness input:
 # AGENT_LINUX_MIRROR can point at a domestic kernel.org mirror.

@@ -18,4 +18,4 @@ pub mod publisher;
 pub mod settings;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const RVVM_COMMIT: &str = "abb3ace2cd5a8ed7be00394212551abd630745e1";
+pub const RVVM_COMMIT: &str = "0056633b9a759ec833bf4f957258f202ed5daf1f";

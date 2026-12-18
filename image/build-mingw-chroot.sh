@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-only
 # 在联网的构建机上准备一个 riscv64 Debian chroot，里面装 MinGW-w64 交叉工具链。
-# Alpine 3.24（以及 edge）的 riscv64 仓库不提供 mingw-w64，所以 Windows 目标通过这套
+# Alpine 3.25（以及 edge）的 riscv64 仓库不提供 mingw-w64，所以 Windows 目标通过这套
 # chroot 提供；构建一次，之后随模板进入断网机器。
 #
 #   image/build-mingw-chroot.sh /path/to/rootfs/opt/debian-mingw [mirror]

@@ -96,10 +96,10 @@ build-base
 gcc
 g++
 gfortran
-clang22
-clang22-extra-tools
-lld22
-llvm22
+clang23
+clang23-extra-tools
+lld23
+llvm23
 mold
 make
 cmake
@@ -230,16 +230,16 @@ pnpm
 yarn
 ruby
 ruby-dev
-# Alpine 3.24 把 CLI 直接放在 phpNN 包里（3.21 时代的 phpNN-cli 已不存在）。
-# 整层用同一个大版本：phpunit 依赖虚拟包 php，在 3.24 上解析到 php85；只给 php85 装扩展的话
+# Alpine 3.25 把 CLI 直接放在 phpNN 包里（3.21 时代的 phpNN-cli 已不存在）。
+# 整层用同一个大版本：phpunit 依赖虚拟包 php，在 3.25 上解析到 php85；只给 php85 装扩展的话
 # 默认解释器就是空壳。0.4.0 第一次构建正是这样，实测来宾里 `php -v` = 8.5.13 而 mbstring 在 8.4 上。
 php85
 php85-dev
 composer
-openjdk21-jdk
+openjdk25-jdk
 maven
 gradle
-lua5.4
+lua5.5
 tcl
 tcl-dev
 perl
@@ -398,13 +398,13 @@ php85-pecl-apcu
 php85-pecl-igbinary
 phpunit
 luarocks
-lua5.4-cjson
-lua5.4-lpeg
-lua5.4-posix
-lua5.4-lsqlite3
-lua5.4-busted
-lua5.4-filesystem
-lua5.4-ossl
+lua5.5-cjson
+lua5.5-lpeg
+lua5.5-posix
+lua5.5-lsqlite3
+lua5.5-busted
+lua5.5-filesystem
+lua5.5-ossl
 perl-dbi
 perl-json
 perl-libwww
@@ -428,7 +428,7 @@ cmake-extras
 sqlite-analyzer
 # yq 在 Alpine 里有两个包：yq-go（mikefarah/yq，命令名 yq）与 yq-python。装前者。
 yq-go
-# 不装 perl-image-exiftool：这个包在 v3.24 riscv64 的 .apk 里没有任何 /usr/bin 入口
+# 不装 perl-image-exiftool：这个包在 v3.24/3.25 riscv64 的 .apk 里没有任何 /usr/bin 入口
 # （实测 tar 列表里没有可执行文件，来宾里也找不到 exiftool 命令），只有一个 Perl 模块。
 # 要读图片元数据就 `perl -MImage::ExifTool`，或者以后给它加一个包装脚本。
 
@@ -549,6 +549,6 @@ qemu-ppc
 # - jupyter-nbconvert / jupyter-nbclassic：notebook 的界面与 PDF 导出，实测把 Qt5 整套 GUI 库
 #   拉进来（约 20 MB + 显示栈依赖）。程序化执行 notebook 用上面那四个包就够。
 # - wasm-pack / wasm-bindgen：wasm 目标的工具，实测多带 rustc-dev 142 MB + rust-wasm 112 MB。
-# - shellcheck、kotlin、scala、pandoc、tokei：Alpine v3.24 的 riscv64 main+community 里没有这些
+# - shellcheck、kotlin、scala、pandoc、tokei：Alpine v3.25 的 riscv64 main+community 里没有这些
 #   包名（不是清单写错）。要 shellcheck 只能自己带静态二进制，或以后换发行版。
 # 任何新增包都必须先过 image/check-packages.py，避免清单里出现解析不到的包名。

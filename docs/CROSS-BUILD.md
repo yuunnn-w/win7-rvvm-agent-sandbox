@@ -5,7 +5,7 @@
 | 目标 | 工具来自 | 命令前缀 | 备注 |
 |---|---|---|---|
 | 本机 riscv64 Linux | 系统 `gcc`/`clang`/`rustc`/`go`/… | 无 | 默认路线，直接跑 |
-| x86_64 Linux | `clang22`/`lld22` + `/opt/sysroot-x86_64-linux-gnu`（Debian 的 `*-amd64-cross` 运行时） | `x86_64-linux-gnu-`（默认 `-static`） | 实测产物直接在任何 x86_64 Linux 上运行 |
+| x86_64 Linux | `clang23`/`lld23` + `/opt/sysroot-x86_64-linux-gnu`（Debian 的 `*-amd64-cross` 运行时） | `x86_64-linux-gnu-`（默认 `-static`） | 实测产物直接在任何 x86_64 Linux 上运行 |
 | Windows 7 x64 | `/opt/debian-mingw` chroot 里的 mingw-w64 | `x86_64-w64-mingw32-` | 规则与理由见 `docs/WIN7-COMPAT.md` |
 
 ## 1. 先确认工具在
@@ -57,7 +57,7 @@ cargo build --release --target x86_64-unknown-linux-gnu     # glibc 目标，链
 # Windows：tier-1 的 x86_64-pc-windows-gnu 能编译链接，但预编译 std 导入的是 Win8+ API
 # （实测：WaitOnAddress、WakeByAddress*、GetSystemTimePreciseAsFileTime、ProcessPrng），
 # 所以它只适合 Win10+。要 Win7 必须用 tier-3 的 win7 目标 + 从源码编译 std：
-cargo +nightly-2026-11-28 build --release \
+cargo +nightly-2026-12-18 build --release \
   --target x86_64-win7-windows-gnu -Z build-std=std,panic_abort
 ```
 

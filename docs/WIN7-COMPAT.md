@@ -16,7 +16,7 @@ win7-check myapp.exe            # 输出 ok 或 NOT-Win7 并列出问题
 
 ## 2. 交叉工具链在哪
 
-Alpine 3.24（以及 edge）的 riscv64 仓库**不提供 mingw-w64**。因此 Windows 目标由镜像里的 Debian chroot 提供（构建期一次性生成，见 `image/README.md` 与 `docs/BUILD.md`）：
+Alpine 3.25（以及 edge）的 riscv64 仓库**不提供 mingw-w64**。因此 Windows 目标由镜像里的 Debian chroot 提供（构建期一次性生成，见 `image/README.md` 与 `docs/BUILD.md`）：
 
 ```
 /opt/debian-mingw/usr/bin/x86_64-w64-mingw32-gcc   # C，64 位目标
@@ -48,7 +48,7 @@ x86_64 Linux 目标不走 chroot：那条路线用来宾自带的 clang/lld 加�
 | 语言 | 结论 | 做法 |
 |---|---|---|
 | C / C++ | ✅ | 上面的 MinGW-w64 交叉链 + §1 三条 |
-| Rust | ✅ 走 tier-3 的 win7 目标 | 实测（0.3.0，来宾内）：`cargo build --target x86_64-pc-windows-gnu` 能编译链接，但产物导入 `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll`/`GetSystemTimePreciseAsFileTime`/`ProcessPrng` —— 全是 Win8+，`win7-check` 会判 NOT-Win7。所以 Win7 必须用 `x86_64-win7-windows-gnu` + `-Z build-std=std,panic_abort`（本项目的 PE 就是这么造的）。镜像里预置了 stable 1.100.1 与钉住的 `nightly-2026-11-28`（含 `rust-src`），两条路离线都可用；`+nightly` 只在需要 build-std 时用 |
+| Rust | ✅ 走 tier-3 的 win7 目标 | 实测（0.3.0，来宾内）：`cargo build --target x86_64-pc-windows-gnu` 能编译链接，但产物导入 `WaitOnAddress`/`WakeByAddressSingle`/`WakeByAddressAll`/`GetSystemTimePreciseAsFileTime`/`ProcessPrng` —— 全是 Win8+，`win7-check` 会判 NOT-Win7。所以 Win7 必须用 `x86_64-win7-windows-gnu` + `-Z build-std=std,panic_abort`（本项目的 PE 就是这么造的）。镜像里预置了 stable 1.100.1 与钉住的 `nightly-2026-12-18`（含 `rust-src`），两条路离线都可用；`+nightly` 只在需要 build-std 时用 |
 | Go | ❌ | Go 1.21 起官方只支持 Windows 10+（见 Go wiki 的 Minimum Requirements），1.26 产出的 exe 在 Win7 上不能保证运行。要 Win7 只能 Go ≤1.20，而 riscv64 仓库里没有该版本 |
 | C#/.NET | ❌ | riscv64 无 dotnet 包 |
 | 在 VM 里运行 .exe 做测试 | ❌ 不实际 | riscv64 上跑 x86 Windows 程序需要用户态 x86 模拟器 + wine，Alpine riscv64 没有 wine 包。验证靠 `win7-check` + 真机测试 |
