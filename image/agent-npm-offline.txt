@@ -30,8 +30,9 @@ tsx@4.23.16
 @types/react-dom@19.3.0
 
 # 样式
-# sass 2.x 与 cssnano 10.x 是 0.5.0 升的大版本：两者都是纯 JS（sass 2 的依赖是 chokidar/immutable/
-# source-map-js，cssnano 10 要求 postcss ^8.5.35 且 node 26 满足其 engines），没有原生绑定。
+# cssnano 9.9.0 -> 10.2.0 是 0.5.0 升的大版本：纯 JS，peer 要求 postcss ^8.5.35（已同步），node 26 满足 engines。
+# sass 留在 1.x（1.109.0）：sass 2.x 虽是纯 JS，但 vite 7.3.8 的 peerOptional 只接受 sass ^1.70.0，
+# 装 2.x 会让整层 npm install 直接 ERESOLVE 失败（0.5.0 第一次构建就是这样）。
 # tailwind 钉在 3.4.x（v3 线的最后一版），不用 4.x：4.x 的核心是 lightningcss（Rust 写的原生绑定），
 # npm 上它只发布 11 个平台的二进制，没有 linux-riscv64，也没有 WASM 回退。实测来宾里 vite build 在
 # `node_modules/lightningcss/node/index.js:20` 直接抛错。@tailwindcss/oxide 虽然带 oxide-wasm32-wasi，
@@ -40,7 +41,7 @@ tsx@4.23.16
 tailwindcss@3.4.19
 postcss@8.5.35
 autoprefixer@10.7.1
-sass@2.1.0
+sass@1.109.0
 less@4.9.1
 stylus@0.64.0
 cssnano@10.2.0
