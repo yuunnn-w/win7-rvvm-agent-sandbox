@@ -6,7 +6,7 @@
 运行期语义、命令行、配置文件格式、默认盘容量（24 GiB）都没变；不新增常驻进程。
 
 - **Alpine 3.24.4 → 3.25.1**（minirootfs SHA-256 `a063c755…`）：清单 457 条按 3.25 索引重验，并在 chroot 里
-  `apk add --simulate` 整套预解析通过；`apk add` 解析为 **2115 个包 / 7051.5 MiB**（0.4.1 是 2114 / 6401.5）。
+  `apk add --simulate` 整套预解析通过；`apk add` 最终解析为 **2117 个包 / 7071.6 MiB**（0.4.1 是 2114 / 6401.5；第一次 2115 个包，之后加了 `exiftool`）。
   跟着发行版走的版本化包名：`clang22`/`llvm22`/`lld22` → **`clang23`/`llvm23`/`lld23`**（23.1.6）、
   `openjdk21-jdk` → **`openjdk25-jdk`**（25.0.5）、`lua5.4` 及扩展 → **`lua5.5`**（5.5.1；provisioning 的约定名
   链接同步为 `lua`/`luac`→5.5、`luarocks`/`busted`→5.5）。随发行版一起升级的还有 GCC 15.2、Node 26.15.1、
@@ -25,10 +25,23 @@
   vite 7.3.8 的 `peerOptional` 只接受 `^1.70.0`，装 2.1.0 会让整层 `npm install` 直接 ERESOLVE 失败
   （0.5.0 第一次构建实测；教训与 0.4.0 的 `@vitejs/plugin-react` 6 相同：钉版本要连 peer 一起看）。
 - **GitHub Actions**：`actions/checkout@v4` → `@v7`，`actions/upload-artifact@v4` → `@v7`。
-- **模板**：24 GiB 逻辑，文件系统已用 **13.78 GiB**（+2 GiB swap = 15.78；120% 门禁需要 18.93 ≤ 24 ✓）；
-  SHA-256 `a4d2ee98…`。**PE**：SHA-256 `c404ec26…`（5,549,568 字节，导入表仍只有 6 个 Win7 DLL）。
+- **模板**：24 GiB 逻辑，文件系统已用 **13.80 GiB**（+2 GiB swap = 15.80；120% 门禁需要 18.96 ≤ 24 ✓）；
+  SHA-256 `d13ae7cb…`。**PE**：SHA-256 `c404ec26…`（5,549,568 字节，导入表仍只有 6 个 Win7 DLL）。
 - **交付包**（工作区 `交付包/`，不在仓库内）：`agent-vm.exe`、`agent-template.img`、`agent-vm.ini`
   （4 vCPU / 4096 MiB / 24 GiB / `key = root-key.pem`）、`root-key.pem`、`README.md` 五件，复制到 Win7 机器双击即可用。
+
+### 验证（最终产物上，2026-12-19 晚）
+
+PE `c404ec26…` + 模板 `d13ae7cb…` 在真实 RVVM 来宾上跑完整八段链：`final` rc=0（start 16s / stop 7s）、
+`ecology-check` **75/0 + 100/100**（75 项语言生态 + 25 项新增能力全过）、`caps-check` 17/1（唯一 FAIL 是 0.3.1 起记录的
+NAT 规则打断 SSH 的已知限制）、`run-cli-checks` **44/0**、`cross-check` rc=0、`probe-serial` rc=0（同盘 stop→start +23s）、
+`reboot` rc=0（27s 二次引导）、`stability` rc=0（discard 回收 1023 MiB、backup→verify→restore→restored-boot-ok、
+2 次启停 up=17/14s down=7/7s）。完整记录见 `docs/VERIFICATION.md` 的 0.5.0 一节。真实 Win7 SP1 上的交互仍未验证。
+
+升级过程暴露并修掉的兼容问题：sass 2.1.0 与 vite 7 的 peerOptional 冲突（回退 1.109.0）；Alpine 3.25 里
+`Image::ExifTool` 不再被别的包顺带拉进来（清单加 `exiftool`）；fakeredis 2.36.0 在 Python 3.14 + redis-py 8.2 上
+一构造客户端就崩（provisioning 打一行兼容补丁，等发行版升到 ≥2.41 自动失效）；header-only 编译检查在 GCC 15 +
+RVVM JIT 下超过 300 秒（检查阈值改 900 秒，chroot 原生实测 46 秒，不是产品缺陷）。
 
 ## 0.4.1 — 2026-12-01
 

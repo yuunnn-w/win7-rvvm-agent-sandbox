@@ -807,6 +807,85 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
   这是"离线装新依赖"最大的结构性空缺，等有明确负载再按清单定向做。
 - `libc++` 需要 `llvm-libunwind`，与清单里的 GNU `libunwind-dev` 互斥；要换就得整体换并重新验收。
 
+## 0.5.0（2026-12-19）：全部固定输入升到 2026-12 最新版 + 交付包
+
+环境同上：Windows 10/11 宿主 + WSL2 构建链 + 真实 RVVM 来宾；运行目录 `D:\Code\Rust\Win7 Linux虚拟机\work-050`（未压缩）。
+**不是真实 Win7 SP1。** 这一轮没有改任何运行期语义（命令行、配置、网络、默认 24 GiB、reboot、swap 都不变），
+只把固定输入升到最新版并修掉升级暴露的兼容问题；WSL 的 `/root/work` 在 12-06 被清空，所以整条流水线是从零重建的。
+
+### 固定输入（全部换成新值，见 `docs/SUPPLY_CHAIN.md`）
+
+| 输入 | 0.4.1 | 0.5.0 |
+|---|---|---|
+| Alpine minirootfs | 3.24.4 riscv64 | **3.25.1 riscv64**（`a063c755…`） |
+| Linux 内核 | 6.18.65 | **6.18.68**（仍在 6.18 LTS 线；TUNA 尚未同步，走 `cdn.kernel.org`） |
+| RVVM | `abb3ace2…` | **`0056633b…`**（2026-12-15 master） |
+| LLVM-MinGW | 20261117 | **20261215**（clang 23.1.8，`39779934…`） |
+| Rust nightly | nightly-2026-11-28 | **nightly-2026-12-18**（1.102.0-nightly） |
+| Rust stable（预置） | 1.100.1 | 1.100.1 |
+| GitHub Actions | checkout@v4 / upload-artifact@v4 | **@v7 / @v7** |
+| Alpine 版本化包名 | clang22/lld22/llvm22、openjdk21-jdk、lua5.4 | **clang23/lld23/llvm23**（23.1.6）、**openjdk25-jdk**（25.0.5）、**lua5.5**（5.5.1） |
+| npm 全局 CLI（9） | eslint 10.16.0 / prettier 3.10.1 / typescript 7.0.2 / tsx 4.23.15 | **10.17.0 / 3.10.3 / 7.1.2 / 4.23.16**（其余不变） |
+| npm 前端/后端库（71） | — | 32 项升到最新；vite 7.3.8 / plugin-react 5.2.0 / tailwindcss 3.4.19 / **sass 1.109.0** 仍钉住 |
+
+`image/check-packages.py`（v3.25 索引）：**458 条** apk 包名 + 9 + 71 条 npm pin 全部解析成功。
+`image/check-resolvable.sh`：`resolvable: 458 package names resolve together`（1 秒）。
+`scripts/check-core.sh`：`cargo fmt --check`、core clippy、39 项 Rust 测试（`cargo test --all-features` 也是 39 项通过）、
+`tests/test_guest.py`、`py_compile`、shell 语法全过；`cargo clippy --all-features --all-targets -- -D warnings` 在 nightly-2026-12-18 上零告警。
+内核 `.config` 门禁（13 个必需开关全部 `=y`）通过。
+
+### 镜像规模（实测）
+
+| 项 | 值 |
+|---|---|
+| provisioning（第一次，未含 exiftool） | 2115 个包 / 7051.5 MiB |
+| provisioning（最终，加 exiftool） | **2117 个包 / 7071.6 MiB**（0.4.1 是 2114 / 6401.5） |
+| npm 离线缓存 | **503 MB**（0.4.1 是 555 MB；sass 2→1 与依赖更新后变小） |
+| rootfs | 14 GB（`du -sh`） |
+| 模板 | 24 GiB 逻辑；ext4 已用 **13.80 GiB**（6290944−2672487 块 × 4096）；+2 GiB swap = 15.80 GiB；120% = **18.96 GiB ≤ 24 GiB ✓** |
+| 模板 SHA-256 | `d13ae7cbbf6df4dffd941cefef3c0a92a57ffbc37b6778a7afe5cff8116ef595`（WSL 侧与 Windows 侧各算一次，一致） |
+| PE SHA-256 | `c404ec266af39ebabba035be99beaabf5f97464a699b698a34a7bfd54411f739`（5,549,568 字节；导入表 6 个 Win7 DLL：ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll） |
+
+### 升级暴露的问题（都已修掉，最终模板是在修复后重建的）
+
+1. **sass 2.1.0 让整层 npm 离线缓存 ERESOLVE**：`vite@7.3.8` 的 `peerOptional sass@^1.70.0` 与 `sass@2.1.0` 冲突，
+   第一次 provisioning 在灌缓存时直接失败（`Found: sass@2.1.0 / Could not resolve dependency: peerOptional sass@"^1.70.0" from vite@7.3.8`）。
+   sass 2.x 虽是纯 JS，但 vite 7 未声明兼容 → **sass 回退到 1.x 最新的 1.109.0**（同 0.4.0 的 plugin-react 6 教训：钉版本要连 peer 一起看）。
+2. **`Image::ExifTool` 模块不见了**：0.4.x 的模块是别的包顺带拉进来的，Alpine 3.25 里没人拉了（eco 实测 FAIL）。
+   3.25 把 exiftool 拆成独立包 `exiftool`（依赖 `perl-image-exiftool`，提供 `/usr/bin/exiftool`）→ 清单显式加上 `exiftool`，
+   现在 CLI（13.68）与模块都可用。
+3. **fakeredis 2.36.0 在 Python 3.14 + redis-py 8.2 上构造即崩**：`_get_args_to_warn` 对闭包里的 builtin
+   `method_descriptor` 取 `__closure__` → `AttributeError`。上游 fakeredis 2.41 已删掉该函数，但 Alpine 3.25 与 edge
+   都还是 2.36.0 → `provision-agent-dev.sh` 在 apk 安装后打一行兼容补丁
+   （`closure = getattr(method, "__closure__", None)`）；等发行版升到 ≥2.41 后补丁自动跳过。实测补丁后
+   `fakeredis.FakeStrictRedis()` 可读写（`py-new-ok v`），并在未打补丁的副本上单独验证过补丁逻辑。
+4. **验收脚本的 header-only 超时**：GCC 15 + inja 3.5 / nlohmann-json 让 4 个 header-only 编译在 RVVM JIT 下超过 300 秒
+   （chroot 原生实测 27+3+6+10=46 秒；RVVM 约慢 6 倍）。是检查阈值太紧不是产品缺陷 → `ecology-new.sh` 这一条改用 `run_to 900`。
+
+### 最终产物上的验收（PE `c404ec26…` + 模板 `d13ae7cb…`，2026-12-19 晚）
+
+| 阶段 | 结果 |
+|---|---|
+| `final-check.sh` | **rc=0**：start 16s、health `alpine-3.25.1`、root SSH、工具链（gcc 15.2.0 / clang 23.1.6 / rustc 1.100.1 / go 1.27.5 / python 3.14.11 / node 26.15.1 / java 25.0.5.1 / maven 3.10.1 / podman 6.2.1 / debootstrap 1.0.142）、来宾编译 C/Go、8831 端口发布、优雅关机 7s |
+| `ecology-check.sh` | **ECO-SUMMARY pass=75 fail=0；NEW-SUMMARY pass=100 fail=0**（75 项语言生态 + 25 项新增能力；0.4.1 是 75/0 + 25/0） |
+| `caps-check.sh` | **17 PASS / 1 FAIL** —— 仍是 0.3.1 起记录的那条已知限制（`nftables 表+nat链+masquerade` 会间歇打断承载命令的 SSH 连接）；`pkgs=2117 fs_used=16G swap_mib=2097148`，swap 第二次启动仍启用 |
+| `run-cli-checks.sh` | **rc=0，44 PASS / 0 FAIL**（版本断言 `agent-vm 0.5.0`） |
+| `cross-check.sh` | rc=0：C/C++→Win7 PE + `win7-check`、WaitOnAddress 链接期失败、CMake 工具链、x86_64 glibc/musl + qemu 自检、Rust 三条路线、Go 交叉、chroot 入口 |
+| `probe-serial.sh` | rc=0：同盘 stop→start 被接受（+23s），第二次启动串口里 `Linux version` 只有 1 条 |
+| `reboot-check.sh` | rc=0：来宾 `reboot` 27s 后二次引导（boot_id 变化、boots=2），之后仍能优雅关机 |
+| `stability-check.sh` | rc=0：discard 生效（写 1 GiB 删后自动回收 1023 MiB；`agent-fstrim` 再收 104 MiB）、backup→verify→restore→`restored-boot-ok`、2 次启停 up=17/14s down=7/7s、残留 VM 进程 0 |
+
+### 交付包（工作区 `交付包/`）
+
+`agent-vm.exe`、`agent-template.img`、`agent-vm.ini`（4 vCPU / 4096 MiB / 24 GiB / jit_cache_mib 64 / `key = root-key.pem`）、
+`root-key.pem`（即 `test/id_ed25519`，与模板内置 root 公钥配对）、`README.md`。共 5 个文件，没有别的。
+
+### 没做/没变
+
+- 真实 Win7 SP1 的交互仍未验证（开发机是 Win10/11）。
+- 已知限制同 0.4.1：caps 的 NAT 规则 SSH 中断；Go module cache 与 cargo registry 仍未预置；`libc++` 未支持。
+- 内核留在 6.18 LTS 线（7.3.9 是当前 stable，但按 ADR 0001 不跟 mainline）。
+
 ## 0.3.0（2026-11-29）：第一次跑通镜像流水线与真实启动
 
 以下都是本次实际执行的结果，环境是 Windows 开发机 + WSL2 Ubuntu 24.04（12 核），不是真实 Win7 SP1。
