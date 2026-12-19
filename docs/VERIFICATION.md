@@ -844,7 +844,7 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 | rootfs | 14 GB（`du -sh`） |
 | 模板 | 24 GiB 逻辑；ext4 已用 **13.80 GiB**（6290944−2672487 块 × 4096）；+2 GiB swap = 15.80 GiB；120% = **18.96 GiB ≤ 24 GiB ✓** |
 | 模板 SHA-256 | `d13ae7cbbf6df4dffd941cefef3c0a92a57ffbc37b6778a7afe5cff8116ef595`（WSL 侧与 Windows 侧各算一次，一致） |
-| PE SHA-256 | `c404ec266af39ebabba035be99beaabf5f97464a699b698a34a7bfd54411f739`（5,549,568 字节；导入表 6 个 Win7 DLL：ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll） |
+| PE SHA-256 | `0335846f9c324852cb713a85528c73dee066af6203c95256ce6d684bab14a1b1`（5,549,568 字节；导入表 6 个 Win7 DLL：ADVAPI32/KERNEL32/USERENV/WS2_32/msvcrt/ntdll）。这是打了下面第 5 条 RVVM utf8 补丁之后重建的 PE；补丁前的第一次构建是 `c404ec26…` |
 
 ### 升级暴露的问题（都已修掉，最终模板是在修复后重建的）
 
@@ -861,24 +861,44 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
    `fakeredis.FakeStrictRedis()` 可读写（`py-new-ok v`），并在未打补丁的副本上单独验证过补丁逻辑。
 4. **验收脚本的 header-only 超时**：GCC 15 + inja 3.5 / nlohmann-json 让 4 个 header-only 编译在 RVVM JIT 下超过 300 秒
    （chroot 原生实测 27+3+6+10=46 秒；RVVM 约慢 6 倍）。是检查阈值太紧不是产品缺陷 → `ecology-new.sh` 这一条改用 `run_to 900`。
+5. **RVVM 的 UTF-8 解码掩码 bug（交付包冒烟测试实测触发）**：在 `交付包/` 目录里第一次跑 `agent-vm.exe start` 报
+   `Cannot open serial log \?\D:\...\交付包\diskgent-vm.img.serial.log: open failed with OS error 3`。
+   根因在上游 `src/util/utils.h` 的 `utf8_decode_code_point`：3 字节序列的第二字节、4 字节序列的第三字节掩码写成
+   `0x1F`（应为 `0x3F`）。续字节带 `0x20` 位的字符（`交` U+4EA4 = `E4 BA A4`、`付` U+4ED8 = `E4 BB 98`）被解成别的码点，
+   `utf8_to_utf16()` 给出不存在的路径，`rvopen()` 返回 `ERROR_PATH_NOT_FOUND (3)`；`虚拟机` 三个字恰好不触发，所以
+   0.4.x 在 `D:\...\Win7 Linux虚拟机\...` 下一直没暴露。上游 master 仍有此 bug → `scripts/build-rvvm.sh` 解包后幂等
+   打两处 token 替换（revision 标记 `transparent-v3`），重建 RVVM（linux+windows）与 PE。修复后在 `交付包/` 实测：
+   `start rc=0`、22 端口发布、`ssh -i root-key.pem root@127.0.0.1` 得到 `riscv64 3.25.1 kernel=6.18.68`、`stop rc=0`。
+   （用 llvm-mingw 编了一个复刻 `utf8_to_utf16` 的小程序在 Windows 上定位：`交付包` 的 UTF-16 变成 `䚤䛘包`，对照 `虚拟机` 正常。）
 
-### 最终产物上的验收（PE `c404ec26…` + 模板 `d13ae7cb…`，2026-12-19 晚）
+### 最终产物上的验收（PE `0335846f…` + 模板 `d13ae7cb…`，2026-12-19 深夜）
 
 | 阶段 | 结果 |
 |---|---|
-| `final-check.sh` | **rc=0**：start 16s、health `alpine-3.25.1`、root SSH、工具链（gcc 15.2.0 / clang 23.1.6 / rustc 1.100.1 / go 1.27.5 / python 3.14.11 / node 26.15.1 / java 25.0.5.1 / maven 3.10.1 / podman 6.2.1 / debootstrap 1.0.142）、来宾编译 C/Go、8831 端口发布、优雅关机 7s |
+| `final-check.sh` | **rc=0**：start 16s、health `alpine-3.25.1`、root SSH、工具链（gcc 15.2.0 / clang 23.1.6 / rustc 1.100.1 / go 1.27.5 / python 3.14.11 / node 26.15.1 / java 25.0.5.1 / maven 3.10.1 / podman 6.2.1 / debootstrap 1.0.142）、来宾编译 C/Go、8831 端口发布、优雅关机 8s |
 | `ecology-check.sh` | **ECO-SUMMARY pass=75 fail=0；NEW-SUMMARY pass=100 fail=0**（75 项语言生态 + 25 项新增能力；0.4.1 是 75/0 + 25/0） |
 | `caps-check.sh` | **17 PASS / 1 FAIL** —— 仍是 0.3.1 起记录的那条已知限制（`nftables 表+nat链+masquerade` 会间歇打断承载命令的 SSH 连接）；`pkgs=2117 fs_used=16G swap_mib=2097148`，swap 第二次启动仍启用 |
 | `run-cli-checks.sh` | **rc=0，44 PASS / 0 FAIL**（版本断言 `agent-vm 0.5.0`） |
 | `cross-check.sh` | rc=0：C/C++→Win7 PE + `win7-check`、WaitOnAddress 链接期失败、CMake 工具链、x86_64 glibc/musl + qemu 自检、Rust 三条路线、Go 交叉、chroot 入口 |
-| `probe-serial.sh` | rc=0：同盘 stop→start 被接受（+23s），第二次启动串口里 `Linux version` 只有 1 条 |
-| `reboot-check.sh` | rc=0：来宾 `reboot` 27s 后二次引导（boot_id 变化、boots=2），之后仍能优雅关机 |
-| `stability-check.sh` | rc=0：discard 生效（写 1 GiB 删后自动回收 1023 MiB；`agent-fstrim` 再收 104 MiB）、backup→verify→restore→`restored-boot-ok`、2 次启停 up=17/14s down=7/7s、残留 VM 进程 0 |
+| `probe-serial.sh` | rc=0：同盘 stop→start 被接受（+20s），第二次启动串口里 `Linux version` 只有 1 条 |
+| `reboot-check.sh` | rc=0：来宾 `reboot` 28s 后二次引导（boot_id 变化、boots=2），之后仍能优雅关机 |
+| `stability-check.sh` | rc=0：discard 生效（写 1 GiB 删后自动回收 1023 MiB；`agent-fstrim` 再收 104 MiB）、backup→verify→restore→`restored-boot-ok`、2 次启停 up=17/16s down=7/5s、残留 VM 进程 0 |
+
+> 这一遍 `caps` 与 `stability` 第一次跑时被**宿主上的外部干扰**打断：另一个工具（codex）在 08:14 与 09:00 两次拉起 WSL，
+> 镜像网络模式下 WSL 的 sshd 占住了宿主 0.0.0.0:22，guest 的 22 发布变成 `host-port-conflict-retrying`，测试里的 SSH 连到
+> WSL 的 sshd 上（ED25519 主机密钥 + `Permission denied (publickey,password)`）。产品行为符合设计（冲突只影响发布，WSL 退出后
+> 自动重新绑定）；关掉 WSL 后这两段各自重跑：`caps` 17/1（同上）、`stability` rc=0（上表数字来自重跑）。
+> 其余六段在同一对产物上一遍通过。
 
 ### 交付包（工作区 `交付包/`）
 
 `agent-vm.exe`、`agent-template.img`、`agent-vm.ini`（4 vCPU / 4096 MiB / 24 GiB / jit_cache_mib 64 / `key = root-key.pem`）、
 `root-key.pem`（即 `test/id_ed25519`，与模板内置 root 公钥配对）、`README.md`。共 5 个文件，没有别的。
+
+开箱即用冒烟测试就在 `交付包/` 目录本身做（用它自带的 `agent-vm.ini`，第一次启动从模板在 `disk/agent-vm.img` 建工作盘）：
+`agent-vm.exe start` → 22 端口 `published` → `ssh -i root-key.pem root@127.0.0.1` 输出 `riscv64 3.25.1 kernel=6.18.68` →
+`agent-vm.exe stop` rc=0。之后删掉运行期产生的 `disk/`、`agent-vm.global.lock` 并把被程序改写成绝对路径的 `agent-vm.ini`
+恢复为相对路径（首次建盘时程序会把 `[paths] disk` 回写成绝对路径，这是产品行为）。
 
 ### 没做/没变
 

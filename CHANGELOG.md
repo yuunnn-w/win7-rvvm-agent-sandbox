@@ -24,21 +24,25 @@
   `tailwindcss` 3.4.19（v4 需要 lightningcss 原生绑定）、**`sass` 1.109.0**——sass 2.x 虽是纯 JS，但
   vite 7.3.8 的 `peerOptional` 只接受 `^1.70.0`，装 2.1.0 会让整层 `npm install` 直接 ERESOLVE 失败
   （0.5.0 第一次构建实测；教训与 0.4.0 的 `@vitejs/plugin-react` 6 相同：钉版本要连 peer 一起看）。
+- **RVVM 本地一行补丁**（`scripts/build-rvvm.sh` 解包后幂等应用）：上游 `utf8_decode_code_point` 的 3/4 字节续字节掩码
+  写成 `0x1F`（应为 `0x3F`），`交`/`付` 这类汉字（续字节带 `0x20` 位）的路径被解成不存在的码点，`rvopen()` 报
+  `ERROR_PATH_NOT_FOUND (3)`——在 `交付包/` 目录里启动时暴露（`虚拟机` 恰好不触发）。修后重建 RVVM 与 PE，
+  交付包目录冒烟测试（start → 22 发布 → `ssh -i root-key.pem` → stop）通过。
 - **GitHub Actions**：`actions/checkout@v4` → `@v7`，`actions/upload-artifact@v4` → `@v7`。
 - **模板**：24 GiB 逻辑，文件系统已用 **13.80 GiB**（+2 GiB swap = 15.80；120% 门禁需要 18.96 ≤ 24 ✓）；
-  SHA-256 `d13ae7cb…`。**PE**：SHA-256 `c404ec26…`（5,549,568 字节，导入表仍只有 6 个 Win7 DLL）。
+  SHA-256 `d13ae7cb…`。**PE**：SHA-256 `0335846f…`（5,549,568 字节，导入表仍只有 6 个 Win7 DLL）。
 - **交付包**（工作区 `交付包/`，不在仓库内）：`agent-vm.exe`、`agent-template.img`、`agent-vm.ini`
   （4 vCPU / 4096 MiB / 24 GiB / `key = root-key.pem`）、`root-key.pem`、`README.md` 五件，复制到 Win7 机器双击即可用。
 
 ### 验证（最终产物上，2026-12-19 晚）
 
-PE `c404ec26…` + 模板 `d13ae7cb…` 在真实 RVVM 来宾上跑完整八段链：`final` rc=0（start 16s / stop 7s）、
+PE `0335846f…` + 模板 `d13ae7cb…` 在真实 RVVM 来宾上跑完整八段链：`final` rc=0（start 16s / stop 8s）、
 `ecology-check` **75/0 + 100/100**（75 项语言生态 + 25 项新增能力全过）、`caps-check` 17/1（唯一 FAIL 是 0.3.1 起记录的
-NAT 规则打断 SSH 的已知限制）、`run-cli-checks` **44/0**、`cross-check` rc=0、`probe-serial` rc=0（同盘 stop→start +23s）、
-`reboot` rc=0（27s 二次引导）、`stability` rc=0（discard 回收 1023 MiB、backup→verify→restore→restored-boot-ok、
-2 次启停 up=17/14s down=7/7s）。完整记录见 `docs/VERIFICATION.md` 的 0.5.0 一节。真实 Win7 SP1 上的交互仍未验证。
+NAT 规则打断 SSH 的已知限制）、`run-cli-checks` **44/0**、`cross-check` rc=0、`probe-serial` rc=0（同盘 stop→start +20s）、
+`reboot` rc=0（28s 二次引导）、`stability` rc=0（discard 回收 1023 MiB、backup→verify→restore→restored-boot-ok、
+2 次启停 up=17/16s down=7/5s）。完整记录见 `docs/VERIFICATION.md` 的 0.5.0 一节。真实 Win7 SP1 上的交互仍未验证。
 
-升级过程暴露并修掉的兼容问题：sass 2.1.0 与 vite 7 的 peerOptional 冲突（回退 1.109.0）；Alpine 3.25 里
+升级过程暴露并修掉的兼容问题：RVVM utf8 解码掩码（中文目录下打不开串口日志/磁盘，见上）；sass 2.1.0 与 vite 7 的 peerOptional 冲突（回退 1.109.0）；Alpine 3.25 里
 `Image::ExifTool` 不再被别的包顺带拉进来（清单加 `exiftool`）；fakeredis 2.36.0 在 Python 3.14 + redis-py 8.2 上
 一构造客户端就崩（provisioning 打一行兼容补丁，等发行版升到 ≥2.41 自动失效）；header-only 编译检查在 GCC 15 +
 RVVM JIT 下超过 300 秒（检查阈值改 900 秒，chroot 原生实测 46 秒，不是产品缺陷）。
