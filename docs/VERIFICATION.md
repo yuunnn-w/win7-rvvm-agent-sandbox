@@ -972,9 +972,10 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 
 按 0.3.0 增补之后实际剩下的口子：
 
-- **真实 Win7 SP1 上的任何交互**：这台开发机是 Windows 10/11 + WSL2。双击控制台、任务管理器强杀后的恢复、
-  关机耗时、驱动与 JIT 内存表现都只在 Win10/11 上验过；PE 的子系统版本与导入表是按 Win7 约束钉住的，
-  但这不等于真机验收。
+- **真实 Win7 SP1 上的交互**：这一条在 2026-12-20 被填上了（见上面"0.5.1"一节与 `docs/field-reports/`），
+  但它验证的是 **0.5.0 的交付物**；0.5.1 的 exe 还没回到那台机器上复测。除此之外这台开发机仍是
+  Windows 10/11 + WSL2，双击控制台、强杀后的恢复、关机耗时、驱动与 JIT 内存表现的主要证据来自那次真机验收，
+  其余仍来自 Win10/11。
 - 来宾 `reboot` 的**控制台侧**行为：后台服务与锁在复位后保持不变已经实测，但"双击 exe 打开的控制台在复位后
   自动重连"这条仍然只在早期版本上做过、本轮没有在真实 Windows 桌面上复测；异常停机（强杀）后的
   stale 记录回收也没有单独做实验，只由 `backup→restore→能开机` 与连续启停间接覆盖。
@@ -985,5 +986,72 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 - 跨机器的字节级可复现（CI 与本地构建的 PE 不保证一致）；模板的字节级复现明确不成立，见
   `docs/SUPPLY_CHAIN.md` 的"可复现性"。
 
+## 0.5.1（2026-12-20）：真实 Win7 验收之后的宿主侧修复
+
+这台开发机仍然是 Windows 10/11 + WSL2。不同的是：**这一轮有一份真机验收**——用户在另一台
+Windows 7 旗舰版 6.1.7601 SP1 x64（i7-12700、64 GiB）上跑完 0.5.0 的交付包并把报告交回来，原文收录在
+`docs/field-reports/2026-12-20-win7-sp1-x64.md`。那份报告验证的是 **0.5.0** 的交付物；0.5.1 修的是它列出的缺陷。
+
+### 真机验收已经证明了什么（0.5.0 的交付物，摘录）
+
+| 场景 | 实测 |
+|---|---|
+| 首次启动（删工作盘，经 explorer 拉起，等价双击） | 12 s 内从模板建出工作盘，28.4 s 后 root SSH 可登录 |
+| `start` / `stop` / `ports` / `health` / `inspect` / `backup` / `verify` / `reset` / `create` | 全部可用；退出码语义 0/2/4/5/7 与本文一致 |
+| 关闭控制台窗口不关机；来宾 `reboot`（18.9 s 回来、`boot_id` 改变）；来宾 `poweroff`（7.3–7.6 s）；强杀后恢复（12.3 s，ext4 journal recovery complete，落盘标记存活） | 成立 |
+| SSH / SFTP（OpenSSH 9.9p1 + paramiko 5.0） | 密钥认证成功 → `Subsystem sftp internal-sftp` → 上传下载字节一致 |
+| 工具链与两条交叉编译路线 | 与交付 README 一致；`x86_64-w64-mingw32-gcc` 产物 `win7-check` ok 且**拷回那台 Win7 直接运行成功**；`x86_64-linux-musl-gcc` 只作为 Rust 的链接驱动 |
+| PE 静态 | 6 个 Win7 DLL / 229 个函数，`MajorSubsystemVersion 6 / MinorSubsystemVersion 0`，Win8+ API 命中 0 |
+| 缺陷 | 1 个崩溃类（§7.1）＋ 6 类文档不符／易用性（§7.2–§7.7） |
+
+### 0.5.1 的固定输入
+
+`image/`、`guest/`、内核与预置清单都没有动，所以**没有重建模板**：模板仍是 0.5.0 的那一份
+`agent-template.img`，SHA-256 `d13ae7cbbf6df4dffd941cefef3c0a92a57ffbc37b6778a7afe5cff8116ef595`
+（24 GiB 逻辑，`guest_fs_used_bytes=14,821,199,872` = 13.80 GiB，120% 门限 17,785,439,847 ≤ 24 GiB ✓）。
+交付包的 24 GiB 母本与工作盘都没有换。
+
+PE：LLVM-MinGW 20261215 + Rust `nightly-2026-12-18` + RVVM `0056633b…`（含 `utf8_decode_code_point`
+掩码补丁），`agent-vm.exe` **5,558,784** 字节，SHA-256
+`82ffd9053b39a77d5b4c891c64d21cb57e753ed77347a4faf4c6381a478c9dbf`，导入表仍然只有
+`KERNEL32 / msvcrt / WS2_32 / ntdll / ADVAPI32 / USERENV` 六个 DLL。本轮新用的 Win32 入口
+`GetFullPathNameW`、`GetStdHandle`、`SetStdHandle`、`GetHandleInformation`、`SetHandleInformation`、
+`GetModuleHandleW`、`SetUnhandledExceptionFilter` 都是 Windows XP 起就存在的，`build-win7.sh` 的
+Win8+ API 扫描命中 0。
+
+### 本轮实际执行过的门禁
+
+| 门禁 | 结果 |
+|---|---|
+| `scripts/check-core.sh`（WSL：包名门禁、`cargo fmt --check`、clippy `-D warnings`、Rust 测试、`tests/test_guest.py` 真跑） | 通过（`test/logs-0.5.1/wsl-build/core-gate.log`） |
+| `cargo clippy --all-features --all-targets`、`cargo test --all-features`（WSL，真实 RVVM 链接） | 通过 |
+| `scripts/build-rvvm.sh windows` + `scripts/build-win7.sh`（PE 与导入扫描） | 通过 |
+| Windows 本机 `cargo test --no-default-features` | **42 passed / 0 failed**，含本轮新加的 verbatim 路径读回、配置保持相对 `disk`、启动日志回退名、`absolute_path` |
+| `agent-vm crash-probe`（Windows 本机，同一个二进制） | 输出 `agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image_offset=0xe514`，退出码 **7** |
+| `test/report-checks.py`（验收报告 §10 的判据，0.5.1 PE，Python 作父进程） | **29 PASS / 0 FAIL** |
+
+### 逐条修掉的缺陷与证据
+
+| 报告条目 | 处理 | 证据 |
+|---|---|---|
+| §7.1 CLI 被 Python 拉起时 `0xC0000005`、零输出 | 根因未证实；加了两层：未处理异常先写诊断再按 7 退出；启动时把 NULL/INVALID 的标准句柄换成真的 `NUL` | 本机 60 种启动组合（`close_fds` × stdio 形态 × `DETACHED`/`NEW_CONSOLE`/`NO_WINDOW`/`NEW_GROUP`）都没复现 → 那一台机器特有的问题；`crash-probe` 与 `report-checks.py` 让下一次真机运行直接给出 `image_offset` |
+| §7.2 `inspect` 在运行时不可用 | 行为不变（运行中的 VM 独占这张盘），消息改为说明怎么做 | `report-checks`：`agent-vm[Busy]: disk is in use: …; inspect describes a work disk the VM is not using - stop it first (agent-vm stop), or inspect a backup copy`，rc=5 |
+| §7.3 交付 README 把 musl 交叉编译器并列成可用路线 | 交付 README 按 `docs/CROSS-BUILD.md` §6 写清边界；那份文档补上真机看到的链接错误原文 | 对照 §6 与交付 README |
+| §7.4 `start` 驻留 + 二次 start 的提示 | 后台子进程不再继承调用方标准句柄；二次 start 先查实例记录里的 pid | 修前：`communicate()` 60 s 超时但 `poll()` 已是 0（管道被孙进程握着）；修后：`start` 立即返回 rc=0，二次 start 给 `a VM is already running for … (pid …)` rc=5 |
+| §7.5 文档数字不符（子系统 6.1、15–16 GB、2114 包、README 工具表） | 全部按实测更正 | `guest/win7-check` 的门限是 `>63`，实测 PE 是 6.0；`docs/BUILD.md` 改成 458 条 → 2117 包 / 7071.6 MiB 与两种占盘口径；README 的工具版本改用真机在来宾里读出来的那一组 |
+| §7.6 `reset` 保留旧盘没写、ini 被写成 `"\\?\D:\…"` | 手册与交付 README 写清 `pre-reset` 副本；路径改走 `GetFullPathNameW` 规范化，写回仍是相对配置目录的写法，读回时还原旧写法 | 同一个目录里的对照：0.5.0 的 exe 写回 `disk = "\\\\?\\D:\\…"`，0.5.1 写回 `disk = disk/agent-vm.img`；`report-checks` 两条断言；`settings::tests` 两条测试 |
+| §7.7 交付包没有校验清单 | 交付包带 `SHA256SUMS`（四件文件 + 构建提交与日期） | 见交付包 |
+| 易用性：第一次接触没有入口 | `--help` 补 FIRST USE / `version` / 退出码表 / `crash-probe` | `report-checks` 检查 `--help` 的内容 |
+
+### 仍未证实的
+
+- **§7.1 的根因**：修的是"无声"与两个可信的诱因（继承的句柄、退化的标准句柄、`\\?\`+非 ASCII 的路径形态），
+  不是已证明的那一处代码。判据已经准备好：那台机器上再跑一次 `test/report-checks.py`，若还有硬崩，
+  这次会留下 `image_offset=`，可以用它在本镜像里定位到函数。
+- **0.5.1 的 exe 还没有回到那台 Win7 机器上复测**（本轮的实测都在 Win10/11 宿主上做）。
+- 报告自己列的未覆盖项照旧：跨天运行、多张工作盘并行、Xshell/Xftp/PuTTY 等第三方客户端、
+  来宾 `reboot` 时控制台自动重连、Rust → Win7 tier-3 目标的构建耗时。
+
 旧版 0.1.0 的 Linux/Wine 验收证据不能自动证明 0.2.0 之后的控制面与网络架构。需要新模板和目标环境继续执行这些门禁。
+
 

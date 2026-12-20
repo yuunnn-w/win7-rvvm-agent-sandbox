@@ -35,11 +35,16 @@ scripts/build-win7.sh /absolute/path/to/fw_payload.bin
 
 ## 4. Alpine 模板
 
-部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（**457 条**，解析后的包数与实际占用见 `docs/VERIFICATION.md`），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、调试与性能分析（gdb、lldb、valgrind、bpftrace、strace、perf）、静态分析与文档（cppcheck、bear、doxygen、include-what-you-use、gcovr、lcov）、Rust（rustfmt/clippy/rust-analyzer/rustup + cargo-audit/deny/edit/nextest、just、hyperfine、mdbook、taplo、watchexec、cbindgen）、Go（gopls/delve + golangci-lint/staticcheck/go-task/gotestsum/gojq）、Python（pip/uv/pipx/ruff + scipy/matplotlib/sklearn/statsmodels/sympy/dask/opencv/pyarrow + django/fastapi/sqlalchemy/celery + mypy/black/isort/tox/pytest 插件 + sphinx/mkdocs/poetry）、Node（npm/pnpm/yarn/esbuild + 见下）、Ruby（bundler/rspec/nokogiri/pg/sqlite3）、PHP 8.5 与它的常用扩展、phpunit、Lua（luarocks + 常用模块）、Perl（DBI/JSON/LWP/Mojolicious）、Tcl/Pike、Java 21 + Maven + Gradle、R + gnuplot，常用库 `-dev`，跨语言工具（`gh`、pre-commit、shfmt、yamllint、lazygit、glab、git-lfs/svn/hg），以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。
+部署机完全断网，因此模板必须自带全部开发工具：`image/agent-dev-packages.txt` 是预置清单（**458 条**，解析后的包数与实际占用见 `docs/VERIFICATION.md`），覆盖 GCC/G++/Fortran、Clang/LLVM/lld/mold、调试与性能分析（gdb、lldb、valgrind、bpftrace、strace、perf）、静态分析与文档（cppcheck、bear、doxygen、include-what-you-use、gcovr、lcov）、Rust（rustfmt/clippy/rust-analyzer/rustup + cargo-audit/deny/edit/nextest、just、hyperfine、mdbook、taplo、watchexec、cbindgen）、Go（gopls/delve + golangci-lint/staticcheck/go-task/gotestsum/gojq）、Python（pip/uv/pipx/ruff + scipy/matplotlib/sklearn/statsmodels/sympy/dask/opencv/pyarrow + django/fastapi/sqlalchemy/celery + mypy/black/isort/tox/pytest 插件 + sphinx/mkdocs/poetry）、Node（npm/pnpm/yarn/esbuild + 见下）、Ruby（bundler/rspec/nokogiri/pg/sqlite3）、PHP 8.5 与它的常用扩展、phpunit、Lua（luarocks + 常用模块）、Perl（DBI/JSON/LWP/Mojolicious）、Tcl/Pike、Java 21 + Maven + Gradle、R + gnuplot，常用库 `-dev`，跨语言工具（`gh`、pre-commit、shfmt、yamllint、lazygit、glab、git-lfs/svn/hg），以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（安装但不 `enable`，开机不启动）。
 
 Node 的前端栈分两层，都不走 apk（Alpine 不打包它们）：`image/agent-npm-packages.txt` 的 9 个 CLI 装到全局前缀 `/usr/local`（含 TypeScript 7.0.2——apk 的 `typescript` 是 5.9.2，已从清单移除），`image/agent-npm-offline.txt` 的 71 个前端/后端库只灌进 npm 的离线缓存，运行期用 `npm install --offline <name>@<version>` 在项目里装出来。用法与边界见 `docs/OPERATIONS.md` §4.4。
 
-实测：解析为 **2114 包 / 6401.5 MiB**，provisioning 后 rootfs 约 **13.5 GB**（含 2.4 GB 离线修复缓存与 555 MB npm 缓存），再加上 chroot/sysroot/预置 Rust 后 **24 GiB** 模板的文件系统已用 **12.92 GiB**（raw 稀疏文件，实际只按写入量占盘）。默认模板与默认工作盘因此是 24 GiB：工作盘首启还要建 2 GiB swapfile，已用 14.92 GiB，而启动门禁要求容量不小于已用的 120%（= 17.90 GiB），16 GiB 已放不下（`docs/adr/0006`）。
+实测（0.5.0 这一轮）：解析为 **2117 包 / 7071.6 MiB**；**24 GiB** 模板上 `inspect` 报
+`guest_fs_used_bytes = 14,821,199,872`（13.80 GiB）、`guest_minimum_120_percent_bytes = 17,785,439,847`，
+`allocated_bytes` 13.66 GiB（raw 稀疏文件，实际只按写入量占盘）。同一份模板 clone 出来的工作盘在真实 Win7 机器上
+首启之后来宾里 `df` 报 `used 16G / avail 8.2G`——多了首启创建的 2 GiB swapfile，那是 `guest/agent-firstboot` 在
+**工作盘**上做的，不在模板里。两个口径的差（`inspect` 读 ext4 超级块的块数、`df` 要扣预留块）不影响结论：
+默认模板与工作盘必须是 24 GiB，16 GiB 放不下（`docs/adr/0006`），而且容量门禁是按已用空间的 120% 把关的。
 
 生态兼容层同样一次性预置，且不新增常驻进程：`gcompat` 运行预编译 glibc 二进制；`podman`/`buildah`/`skopeo`/`crun`/`passt` 可 `podman load` 离线镜像 tar；`debootstrap`+`dpkg` 在来宾里构建 Debian chroot（glibc/apt 生态）；`qemu` 提供跨架构模拟。rootless 容器所需的 `subuid`/`subgid` 区间由 provision 写入 `agent` 账户。
 

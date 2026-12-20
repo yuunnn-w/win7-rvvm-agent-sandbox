@@ -279,6 +279,9 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 
 2：用法；3：配置；4：I/O；5：磁盘占用；6：超时；7：RVVM 后端；8：完整性；9：未支持；10：来宾控制协议；130：用户中断。
 
+`run` 只有两种正常结束：来宾自己 `poweroff` 是 0；被外部要求停下（`agent-vm stop`、控制台 Ctrl-C、
+关闭事件）是 130。`start` 的后台子进程同理，但它已经和调用方分开，`stop` 才是正常结束方式。
+
 进程自己崩掉时不再留下一个裸的 Windows 异常状态：0.5.1 起未处理的异常会先写出一行
 `agent-vm[Backend]: unhandled exception 0xc0000005 access=… address=… rip=… image_offset=…`（写到 stderr，
 后台 VM 的那条就是它的 `<instance>.start.log`），然后以 7 退出。`image_offset` 是出错指令在本镜像里的偏移，

@@ -1,5 +1,51 @@
 # 变更记录
 
+## 0.5.1 — 2026-12-20
+
+真实 Windows 7 SP1 x64 上的第一次端到端验收（原文收录在 `docs/field-reports/2026-12-20-win7-sp1-x64.md`）
+结论是"通过（有条件）"：主使用路径全部成立，另给出 1 个崩溃类缺陷与 6 类文档不符／易用性问题。这一版逐条修掉它们。
+**系统镜像、内核、预置工具链、配置格式与默认硬件都没有变**——交付包里的 `agent-template.img` 与 0.5.0 是同一份，
+变的只有 `agent-vm.exe`。
+
+- **`start` 不再"陪着"VM（验收 §7.4 前半）**。`start` 的后台子进程以前会继承调用方的标准句柄：CreateProcess 除了
+  `STARTF_USESTDHANDLES` 明确给的三个，还会把父进程所有"可继承"的句柄复制进子进程，于是捕获 `start` 输出的一方
+  （Python `subprocess.run(capture_output=True)`、shell 的 `$(…)`）要等到 VM 退出才看到 EOF——真机量到 14 m 51 s 的
+  "驻留"。本机把它钉死成可判定的形式：`Popen.communicate()` 60 秒超时，而 `poll()` 早已是 0（CLI 进程已经退出，
+  是管道被孙进程握着）。现在 `start` 在 spawn 期间清掉自己三个标准句柄的 `HANDLE_FLAG_INHERIT`，spawn 完立刻恢复。
+- **二次 `start` 说清是谁在跑（§7.4 后半）**：先看实例记录里那个进程是否还活着，直接答
+  `a VM is already running for <disk> (pid <n>)`（退出码 5），不再走到"创建启动日志被拒绝"那一步。
+- **启动日志的名字被占住时改名**：Windows 的删除要等最后一个句柄关闭，同名 `CreateFile` 返回
+  `ERROR_ACCESS_DENIED`——真机上那次 start 失败的全部信息就是"拒绝访问 (os error 5)"。现在退到
+  `<instance>.start.log-<pid>`。
+- **配置不再被写成 `"\\?\D:\…"`（§7.6 后半）**：路径改用 `GetFullPathNameW` 规范化而不是 `canonicalize()`；读配置时
+  把旧版本写进去的 verbatim 形式还原成普通绝对路径；写回时仍是**相对配置文件**的写法。超过 260 个字符的路径保留
+  verbatim 前缀——那是 Windows 7 唯一接受的长路径形式。对照实验：同一个交付目录里 0.5.0 的 exe 写回
+  `disk = "\\\\?\\D:\\…"`，0.5.1 写回的仍是 `disk = disk/agent-vm.img`。
+- **崩溃不再无声（§7.1）**。这台 Win11 开发机上 60 种启动组合（`close_fds` × stdin/stdout 形态 ×
+  DETACHED／NEW_CONSOLE／NO_WINDOW／NEW_GROUP × cwd）都没能复现那次 `0xC0000005`，说明它是那一台机器上的问题；
+  能确定的是它"没有输出"。这一版做两件事：(1) 未处理的异常先写一行诊断再按 7 退出——
+  `agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image_offset=0x…`，其中偏移是相对
+  本镜像的，ASLR 下仍然可用；字段偏移不靠记忆，用一份 C 探针实测：`sizeof(EXCEPTION_RECORD)=152`、
+  `offsetof(ExceptionInformation)=32`、`offsetof(CONTEXT, Rip)=0xF8`。(2) 启动时若父进程留下的标准句柄是
+  NULL／INVALID，先换成真正的 `NUL` 句柄再干活。`agent-vm crash-probe` 就是让你在真机上用一条命令确认这条路径。
+  **根因仍未证实**：下一次真机运行给出的 `image_offset` 才是能定位到代码的那条信息。
+- **`inspect` 在运行时说明该怎么做（§7.2）**：行为没变（运行中的 VM 独占这张盘，`--hash` 与客户机文件系统两个
+  数字读不出来），但消息现在写"先 `stop`，或检查备份副本"，并指向 `health` 的 `disk_free_bytes`。
+- **交付 README 不再把 `x86_64-linux-musl-gcc` 并列成可用的 C/C++ 路线（§7.3）**：按 `docs/CROSS-BUILD.md` §6 的
+  边界写清楚，并把真机看到的链接错误原文写进那份文档。
+- **文档数字按实测更正（§7.5）**：本项目 PE 的子系统版本是 **6.0**（`guest/win7-check` 的门限是
+  `major*10+minor > 63`）；README／BUILD 的预置规模改成"458 条清单 → 2117 个包 / 7071.6 MiB"，工具版本改用真机
+  在来宾里读出来的那一组（GCC 15.2.0、Clang 23.1.6、rustc 1.100.1、go1.27.5、Python 3.14.11、Node 26.15.1、
+  OpenJDK 25.0.5.1、Ruby 4.0.10、PHP 8.5.14、Lua 5.5.1）。
+- **交付包带校验清单（§7.7）**：`SHA256SUMS` 覆盖 exe／模板／配置／私钥，并记下对应的构建提交与日期。
+- **`--help` 补成第一次接触的说明书**：FIRST USE 段、`version`／`help` 自己也进命令表、退出码表、`crash-probe`。
+- **`run` 的结束码写进文档**：来宾自己 `poweroff` 是 0，被外部要求停下（`stop`、Ctrl-C）是 130——这是既有行为，
+  之前只在 `docs/VERIFICATION.md` 的一句话里出现过。
+- **门禁**：`test/report-checks.py` 把这份验收报告 §10 的判据写成可重跑的一组检查（本机 **29 PASS / 0 FAIL**）；
+  `release.yml` 的 Wine win7 冒烟门禁加了两条——以 `cmd.exe` 为父进程调用 `health` 必须给 4 而不是崩溃，
+  `crash-probe` 必须给 7 并带那行诊断。Rust 侧新增测试：verbatim 路径读回、配置保持相对 `disk`、启动日志回退名、
+  平台侧 `absolute_path`。
+
 ## 0.5.0 — 2026-12-19
 
 把整套固定输入升到 2026-12 的最新版，并第一次打出开箱即用的 `交付包/`（exe + 模板 + 配置 + 私钥 + README）。
