@@ -358,7 +358,8 @@ pub fn repair_standard_handles() {
     const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
     const OPEN_EXISTING: u32 = 3;
     const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
-    let nul: Vec<u16> = "NUL\0".encode_wide().collect();
+    let mut nul: Vec<u16> = std::ffi::OsStr::new("NUL").encode_wide().collect();
+    nul.push(0);
     for kind in STD_HANDLE_KINDS {
         // SAFETY: GetStdHandle takes a pseudo-index; the NUL open uses a NUL-terminated literal
         // and the returned handle is installed with SetStdHandle, which does not take ownership.
@@ -438,13 +439,18 @@ pub fn absolute_path(path: &Path) -> PathBuf {
     if written == 0 || written as usize >= buffer.len() {
         return plain;
     }
-    let normalized = OsString::from_wide(&buffer[..written as usize]);
-    if normalized.encode_wide().len() > 259 {
-        let mut verbatim: Vec<u16> = "\\\\?\\".encode_wide().collect();
-        verbatim.extend(normalized.encode_wide());
+    let wide: Vec<u16> = OsString::from_wide(&buffer[..written as usize])
+        .encode_wide()
+        .collect();
+    if wide.len() > 259 {
+        // Over the legacy limit the plain form is not openable on Windows 7; keep the verbatim
+        // namespace and say so with the prefix rather than returning a path that cannot be used.
+        let mut verbatim: Vec<u16> = Vec::with_capacity(wide.len() + 4);
+        verbatim.extend_from_slice(&[0x5C, 0x5C, 0x3F, 0x5C]);
+        verbatim.extend_from_slice(&wide);
         return PathBuf::from(OsString::from_wide(&verbatim));
     }
-    PathBuf::from(normalized)
+    PathBuf::from(OsString::from_wide(&wide))
 }
 
 /// Keeps our own inherited standard handles out of a child process we are starting.

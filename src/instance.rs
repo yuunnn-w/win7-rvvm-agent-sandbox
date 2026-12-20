@@ -180,17 +180,18 @@ pub fn start_background(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
-    // Held for the whole spawn: without it the child inherits the caller's pipes as well and the
-    // caller keeps waiting for a write end that only the VM will ever close.
-    let stdio_guard = platform::suppress_standard_handle_inheritance();
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
-    let spawned = command.spawn();
-    drop(stdio_guard);
+    let spawned = {
+        // Held for the whole spawn: without it the child inherits the caller's pipes as well and
+        // the caller keeps waiting for a write end that only the VM will ever close.
+        let _stdio_guard = platform::suppress_standard_handle_inheritance();
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        command.spawn()
+    };
     let mut child = spawned.map_err(|error| Error::io("start background VM", error))?;
     let pid = child.id();
     // The child prepares the work disk before the guest can answer: `--ephemeral` clones the whole

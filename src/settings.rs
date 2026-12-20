@@ -510,7 +510,7 @@ disk = work/img.img
         )
         .unwrap();
         let settings = Settings::load(&path, false).unwrap();
-        let disk = settings.disk.expect("disk path");
+        let disk = settings.disk.clone().expect("disk path");
         assert!(disk.is_absolute());
         settings.persist_disk(&disk).unwrap();
         let saved = std::fs::read_to_string(&path).unwrap();
@@ -540,7 +540,7 @@ disk = work/img.img
         )
         .unwrap();
         let settings = Settings::load(&path, false).unwrap();
-        let disk = settings.disk.expect("disk path");
+        let disk = settings.disk.clone().expect("disk path");
         assert_eq!(disk, target);
         assert!(!disk.as_os_str().to_string_lossy().starts_with("\\\\?\\"));
         let _ = std::fs::remove_dir_all(directory);

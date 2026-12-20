@@ -352,7 +352,7 @@ fn start_command(cursor: &mut Cursor) -> Result<i32> {
     // create the running VM's start log, and the caller saw "create startup log … 拒绝访问
     // (os error 5)" — the name is still reserved while that process holds the handle. Refuse it
     // here and say what is running instead.
-    if let Some(record) = instance::read_record(&config.instance_file).ok() {
+    if let Ok(record) = instance::read_record(&config.instance_file) {
         if !platform::process_exited(record.pid) {
             return Err(Error::new(
                 ErrorCode::Busy,
