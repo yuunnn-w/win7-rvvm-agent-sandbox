@@ -2,10 +2,16 @@
 
 在 Windows 7 SP1 x64 上用 `agent-vm.exe` 启动持久化的 riscv64 Alpine Linux。它是一台尽量接近普通 Linux 主机的虚拟机，不是任务执行或文件同步框架。
 
-> 当前为 **0.5.0**（0.4.1 之后：整套固定输入升到 2026-12 的最新版——Alpine 3.25.1、内核 6.18.68、clang/LLVM 23、OpenJDK 25、Lua 5.5、Rust nightly-2026-12-18、LLVM-MinGW 20261215、最新 RVVM 与最新 npm 包；交付包见 `交付包/`）。功能门禁（端到端启动、宿主端口发布、原生 SSH/SFTP、离线工具链与两条交叉编译路径、
+> 当前为 **0.5.1**：0.5.0 的交付包在**真实 Windows 7 SP1 x64** 上做过一次端到端验收（原文收录在
+> `docs/field-reports/2026-12-20-win7-sp1-x64.md`），结论是"通过（有条件）"，并给出 1 个崩溃类缺陷与
+> 6 类文档不符／易用性问题。0.5.1 逐条修掉这些缺陷——命令行句柄继承、配置里被写成 `\\?\` 的绝对路径、
+> 二次 `start` 的误导性提示、`inspect` 的拒绝理由、崩溃时没有任何输出的硬崩——内容和镜像本身没有变化。
+> 0.5.1 的 exe 还没有回到那台 Win7 机器上复测；复测入口是 `test/report-checks.py`。
+> 功能门禁（端到端启动、宿主端口发布、原生 SSH/SFTP、离线工具链与两条交叉编译路径、
 > `discard` 空间回收、来宾 `reboot`、备份/恢复、连续启停、Wine win7 冒烟）都在真实 RVVM 来宾上跑过，
-> 环境是 Windows 10/11 宿主 + WSL2 构建链。**唯一没有做的是真实 Win7 SP1 机器上的交互**——
-> PE 的子系统版本与导入表按 Win7 钉死，但那不等于真机验收。每一项的证据与数字见 `docs/VERIFICATION.md`。
+> 环境是 Windows 10/11 宿主 + WSL2 构建链。每一项的证据与数字见 `docs/VERIFICATION.md`。
+> 第一次接触这个工具：`agent-vm.exe --help` 就是入门手册（命令、参数优先级、退出码）。
+
 
 ## 1. 第一次使用
 
@@ -83,14 +89,17 @@ scp local-file root@127.0.0.1:/root/
 
 也可使用 Xshell、Xftp、PuTTY 等标准客户端。来宾直接运行 OpenSSH shell 和 SFTP，root 使用正常 Linux 权限；**没有 `/workspace`、用户白名单、环境白名单、任务 supervisor 或自定义文件归档协议**。
 
-来宾镜像预置完整离线开发环境，因为部署的 Win7 机器不联网：清单里 **457 个包名解析为 2114 个已安装包**——
-C/C++/Fortran（GCC 15.2、Clang 22.1、lld/mold、CMake/meson/ninja、cppcheck/gcovr）、Rust 1.100.1（预置 rustup，
-含 Windows 与 x86_64 Linux 目标 std）+ cargo-audit/deny/nextest/just/hyperfine/mdbook、Go 1.26 + gopls/delve/
-golangci-lint/staticcheck、Python 3.14（scipy/matplotlib/sklearn/statsmodels/dask/opencv/pyarrow、django/fastapi/
-sqlalchemy/celery、mypy/black/ruff/pytest 插件、sphinx/mkdocs/poetry）、Node 24（TypeScript 7、eslint/prettier/vite 7/
-tsx + 71 个前端/后端库灌进 npm 离线缓存，所以项目里能 `npm install --offline` 后 `vite build`/`vitest run`）、
-Ruby 3.4/rspec、PHP 8.5 与常用扩展/phpunit、Lua 5.4/luarocks、Perl/Mojolicious、Java 21 + Maven + Gradle、R + gnuplot，
-以及 PostgreSQL 18.7/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（装而不启）。
+来宾镜像预置完整离线开发环境，因为部署的 Win7 机器不联网：清单里 **458 个包名解析为 2117 个已安装包
+（7071.6 MiB）**——下列版本是 0.5.0 交付包在真实 Win7 机器上从来宾里读出来的：
+C/C++/Fortran（GCC 15.2.0、Clang 23.1.6、lld/mold、CMake/meson/ninja、cppcheck/gcovr）、
+Rust 1.100.1（预置 rustup，含 Windows 与 x86_64 Linux 目标 std，另有 nightly-2026-12-18）+
+cargo-audit/deny/nextest/just/hyperfine/mdbook、Go 1.27.5 + gopls/delve/golangci-lint/staticcheck、
+Python 3.14.11（scipy/matplotlib/sklearn/statsmodels/dask/opencv/pyarrow、django/fastapi/
+sqlalchemy/celery、mypy/black/ruff/pytest 插件、sphinx/mkdocs/poetry）、Node 26.15.1（TypeScript 7、
+eslint/prettier/vite 7/tsx + 71 个前端/后端库灌进 npm 离线缓存，所以项目里能 `npm install --offline` 后 `vite build`/`vitest run`）、
+Ruby 4.0.10/rspec、PHP 8.5.14 与常用扩展/phpunit、Lua 5.5.1/luarocks、Perl/Mojolicious、
+Java 25 + Maven + Gradle、R + gnuplot，以及 PostgreSQL/PostGIS/MariaDB/Redis/Memcached/SQLite/nginx/apache2（装而不启）。
+
 运行期不需要任何网络安装，也**不为此新增任何常驻服务**（`/etc/run/default` 里没多出东西，实测过）。
 另含 `gcompat`、`podman`、`debootstrap`、`qemu` 等兼容与容器能力，以及离线自修复
 （0.4.1 起 `apk fix --no-network <包>` 直接可用——本地索引在构建期签名）。默认工作盘 24 GiB（`docs/adr/0006`），
@@ -109,7 +118,7 @@ DHCP 67/68 与私有控制通道不发布。代理不保留外部客户端原始
 
 ## 5. 实例与磁盘
 
-`run` 前台运行；`start` 后台启动并等待控制代理就绪；`stop` 正常关机；`ports` 显示 TCP/UDP 发布状态和近期冲突。实例命令默认读取同一配置，多实例可显式指定 `--config FILE` 或 `--instance FILE`。
+`run` 前台运行；`start` 后台启动、等控制代理可用后就返回（VM 作为独立进程继续运行，调用方不会被迫陪着它等到关机）；`stop` 正常关机；`ports` 显示 TCP/UDP 发布状态和近期冲突。实例命令默认读取同一配置，多实例可显式指定 `--config FILE` 或 `--instance FILE`。`inspect`／`backup`／`restore`／`reset` 都要取工作盘的锁，所以先 `stop`。
 
 ```bat
 agent-vm.exe inspect --disk disk\agent-template.work.img
