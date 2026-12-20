@@ -23,6 +23,12 @@ agent-vm.exe stop
 
 实例文件默认与工作盘同目录。实例命令读取同一 `agent-vm.ini` 查找当前 disk；多实例可显式传 `--config FILE` 或 `--instance FILE`。命令行硬件参数仅本次生效，不写入硬盘或配置默认值。
 
+`start` 是"启动并确认"，不是"陪着运行"：它等后台 VM 报告可用的控制通道，打印 `pid/disk/instance` 就返回，
+VM 作为自己的进程继续跑。0.5.1 起后台子进程不再继承调用方的标准句柄——在此之前，`$(agent-vm start)` 这类
+输出捕获、或 Python `subprocess.run(capture_output=True)`，会一直等到 VM 退出才拿到 EOF（真机验收里量到
+14 m 51 s 的"驻留"）。已经在跑的 VM 再 `start` 会直接被告知哪一个在跑：
+`agent-vm[Busy]: a VM is already running for <disk> (pid <n>)…`（退出码 5）。
+
 配置中的 `disk_size_gib` 只确定新盘大小；已有盘必须显式传 `--disk-size-gib` 才扩容。容量若小于当前 raw 文件或文件系统逻辑容量，或小于 ext4 实际已用空间的 120%（字节级向上取整），启动前拒绝。`inspect` 输出 `guest_fs_used_bytes` 和 `guest_minimum_120_percent_bytes` 供核对。宿主只扩展 raw sparse 文件，来宾启动时由原生 `sfdisk`（GPT 备份表归位）、`growpart` 和 `resize2fs` 扩展分区和文件系统；不允许缩小。新盘容量验证失败会删除刚创建的半成品。
 
 `--network off` 只用于不需要网络的前台救援。后台管理和自动端口发布需要网络开启。
@@ -40,8 +46,8 @@ agent-vm.exe stop
 
 | 文件 | 位置 | 生命周期 |
 |---|---|---|
-| `agent-vm.ini` | exe 同目录 | 首次无参数运行时生成，之后是配置来源 |
-| `<disk>.instance.json` / `.ports.json` / `.start.log` / `.serial.log` | 工作盘旁边 | 前三个在正常关机后清除（`.start.log` 只在启动失败时留下）；`.serial.log` 是本次运行的串口日志——每次 `start` 重新截断，保留供事后排查，用 `--console-log` 可以换位置 |
+| `agent-vm.ini` | exe 同目录 | 首次无参数运行时生成，之后是配置来源。回写 `disk` 时写的是相对本文件的路径（0.5.1 起不再写 `\\?\…` 绝对形式；旧版本写进去的那种在读取时被还原） |
+| `<disk>.instance.json` / `.ports.json` / `.start.log` / `.serial.log` | 工作盘旁边 | 前三个在正常关机后清除（`.start.log` 只在启动失败时留下）；这个名字还被上一次运行的句柄握着时（Windows 的删除要等最后一个句柄关闭）改用 `<disk>.instance.json.start.log-<pid>`；`.serial.log` 是本次运行的串口日志——每次 `start` 重新截断，保留供事后排查，用 `--console-log` 可以换位置 |
 | `<请求的日志路径>.<pid>` | 只在请求的串口日志打不开时出现 | 上一次运行的日志偶尔还被系统握着；这时 VM 照常启动，串口写到这个带 pid 的同名兄弟文件里，并在宿主诊断输出里说明写了哪里 |
 | `<config 目录>/agent-vm.global.lock`、`<disk>.lock` | 配置目录 / 工作盘旁边 | 由 OS 管理的强制锁，进程结束时释放；不要手工删 |
 | `agent-vm-<版本>.fw.bin` | **exe 同目录**（不可写时退到系统临时目录） | 只在 VM 运行期间存在，机器释放时删除 |
@@ -251,7 +257,9 @@ agent-vm.exe restore --disk agent-work.img --backup backups\backup-....img
 agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 ```
 
-先正常停止 VM 再操作。恢复保留 `pre-restore`，重置保留 `pre-reset`。`--ephemeral` 创建临时副本
+先正常停止 VM 再操作：这些命令都要取工作盘的锁，VM 正在使用这张盘时它们以退出码 5 拒绝，并在消息里说明先
+`stop`（只想看运行中的剩余空间用 `health`，它带 `disk_free_bytes`）。恢复保留 `pre-restore`，重置保留
+`pre-reset`——留下的旧盘按实际写入占盘（默认模板的工作盘约 13.7 GiB），确认新盘可用之后再删。`--ephemeral` 创建临时副本
 （`<disk>.ephemeral-<pid>`）并在退出时删除；副本是把整张盘克隆出来得到的，所以**启动之前的准备时间和工作盘
 的实际占用成正比**（实测 16 GiB 盘约 2 分钟，这期间来宾还没开始引导）。`start` 的验证预算因此分两种：需要现场
 准备盘的启动给 600 秒，已有工作盘的普通启动给 120 秒（后者保持短，坏掉的 VM 要尽快报出来）。超时路径会结束
@@ -265,8 +273,15 @@ agent-vm.exe reset --template agent-template.img --disk agent-work.img --yes
 
 日常文件迁移应使用 Xftp/SFTP，不要再从正在写入的虚拟盘中手工复制文件系统映像。
 
-`start` 会等待后台 VM 报告可用的控制通道；失败时错误里带上退出码含义、子进程最后一条诊断和 `<instance>.start.log` 的路径（成功启动时该文件会被删除）。
+`start` 会等待后台 VM 报告可用的控制通道；失败时错误里带上退出码含义、子进程最后一条诊断和 `<instance>.start.log` 的路径（成功启动时该文件会被删除）。这个名字还被上一次运行的进程握着时（Windows 要等最后一个句柄关闭才真正删除）改用 `<instance>.start.log-<pid>`，不会再报 `create startup log … 拒绝访问 (os error 5)`。
 
 ## 8. 退出码
 
 2：用法；3：配置；4：I/O；5：磁盘占用；6：超时；7：RVVM 后端；8：完整性；9：未支持；10：来宾控制协议；130：用户中断。
+
+进程自己崩掉时不再留下一个裸的 Windows 异常状态：0.5.1 起未处理的异常会先写出一行
+`agent-vm[Backend]: unhandled exception 0xc0000005 access=… address=… rip=… image_offset=…`（写到 stderr，
+后台 VM 的那条就是它的 `<instance>.start.log`），然后以 7 退出。`image_offset` 是出错指令在本镜像里的偏移，
+用它可以在同一个 PE 上定位到具体代码。`agent-vm crash-probe` 就是用来确认这条路径可用的（在 Unix 上它照常
+以 SIGSEGV 结束）。退出码不在这个表里、也不是 0 或 130 的数值（例如 `0xC0000005`）说明这一版没有接住那次崩溃。
+

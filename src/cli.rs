@@ -13,6 +13,18 @@ use std::path::PathBuf;
 
 const HELP: &str = r#"agent-vm — a simple transparent riscv64 Linux VM
 
+FIRST USE:
+  agent-vm              no arguments: writes agent-vm.ini next to the executable and
+                        exits without starting a VM. Run it again after filling in
+                        [paths] image (new disk) or disk (existing disk); a double
+                        click then starts the VM and attaches a root SSH console.
+  agent-vm start        start in the background, wait until the private control
+                        channel answers, print pid/disk/instance, return. The VM runs
+                        as its own process; this command does not stay attached to it.
+  agent-vm stop         graceful shutdown of that VM.
+  ssh -i KEY root@127.0.0.1   native root shell and SFTP: no directory or command
+                        restrictions, no agent protocol in between.
+
 NO-ARGUMENT USE:
   agent-vm reads agent-vm.ini beside the executable. On first launch it writes
   the file (2 CPUs, 2048 MiB, 24 GiB) and exits without starting a VM.
@@ -29,11 +41,22 @@ COMMANDS:
   agent-vm ports [--config FILE] [--instance FILE]   Show TCP/UDP publications
   agent-vm health [--config FILE] [--instance FILE]  Check the control channel
   agent-vm create --image FILE --disk FILE [--disk-size-gib N]
-  agent-vm inspect --disk FILE [--hash]
+  agent-vm inspect --disk FILE [--hash]     needs the disk free: stop the VM first
   agent-vm backup --disk FILE [--backups DIR]
   agent-vm restore --disk FILE --backup FILE
-  agent-vm reset --image FILE --disk FILE --yes
+  agent-vm reset --image FILE --disk FILE --yes   old disk kept as *.pre-reset-*
   agent-vm verify --backup FILE --sha256 HEX
+  agent-vm version | --version | -V
+  agent-vm help | --help | -h
+  agent-vm crash-probe     raises a deliberate access violation so a caller can check
+                           that a hard crash is reported (exit 7) and not silent
+
+EXIT CODES:
+  0 ok, 2 invalid command line, 3 configuration or path, 4 file or I/O,
+  5 another instance holds this disk or the global lock, 6 timeout,
+  7 emulator backend failure (also an unhandled Windows exception),
+  8 image or backup integrity, 9 unsupported here, 10 guest control protocol.
+  A status outside this table is not a CLI decision; docs/OPERATIONS.md explains it.
 
 PRECEDENCE:
   Explicit command-line hardware > agent-vm.ini > built-in 2 CPU / 2 GiB / 24 GiB.
@@ -57,6 +80,8 @@ NETWORKING:
 "#;
 
 pub fn main_entry() -> i32 {
+    platform::install_crash_reporter();
+    platform::repair_standard_handles();
     let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.is_empty() {
         return match run_from_default_config() {
@@ -132,11 +157,28 @@ fn dispatch(command: &str, cursor: &mut Cursor) -> Result<i32> {
         "restore" => restore_command(cursor),
         "reset" => reset_command(cursor),
         "verify" => verify_command(cursor),
+        "crash-probe" => crash_probe(),
         _ => Err(Error::new(
             ErrorCode::Usage,
             format!("unknown command '{}'; use --help", command),
         )),
     }
+}
+
+/// Raises a deliberate access violation inside this process.
+///
+/// The point is the report, not the crash. The Windows 7 acceptance found CLI calls made from a
+/// Python parent ending in `0xC0000005` with no output at all; with the exception filter installed
+/// the same crash names the exception, the bad address and the offset of the faulting instruction
+/// in this image, and exits 7. On Unix there is no filter to install, so this ends with SIGSEGV.
+/// It exists so a defect seen only on one machine can be checked on that machine with one command.
+fn crash_probe() -> Result<i32> {
+    let address = std::hint::black_box(0x10usize) as *const u8;
+    // SAFETY: the address is wrong on purpose. Nothing is stored, and the process is expected to
+    // end through the crash report rather than return here.
+    let value = std::hint::black_box(unsafe { std::ptr::read_volatile(address) });
+    let _ = value;
+    Ok(0)
 }
 
 fn features() -> String {
@@ -153,6 +195,9 @@ fn run_options(cursor: &mut Cursor) -> Result<RunConfig> {
         .config_file
         .clone()
         .unwrap_or(settings::default_path()?);
+    // Everything below resolves relative paths against this file's directory, so it has to be a
+    // plain absolute path, not the `\\?\` form canonicalize() would hand back.
+    let config_path = platform::absolute_path(&config_path);
     let settings = Settings::load(&config_path, true)?;
     let mut config = RunConfig {
         hardware: settings.hardware,
@@ -256,7 +301,7 @@ fn resolve_run_config(mut config: RunConfig, settings: Settings) -> Result<RunCo
             ));
         }
     } else {
-        config.disk = std::fs::canonicalize(&config.disk).unwrap_or(config.disk);
+        config.disk = platform::absolute_path(&config.disk);
     }
     if config.image == config.disk {
         return Err(Error::new(
@@ -302,6 +347,22 @@ fn start_command(cursor: &mut Cursor) -> Result<i32> {
             ErrorCode::Configuration,
             "background start needs --network on for the private control channel",
         ));
+    }
+    // A second start of a disk that is already booted used to reach the point where it tried to
+    // create the running VM's start log, and the caller saw "create startup log … 拒绝访问
+    // (os error 5)" — the name is still reserved while that process holds the handle. Refuse it
+    // here and say what is running instead.
+    if let Some(record) = instance::read_record(&config.instance_file).ok() {
+        if !platform::process_exited(record.pid) {
+            return Err(Error::new(
+                ErrorCode::Busy,
+                format!(
+                    "a VM is already running for {} (pid {}); `agent-vm stop` shuts it down, and running the executable with no arguments attaches a root console to it",
+                    config.disk.display(),
+                    record.pid
+                ),
+            ));
+        }
     }
     if !config.ephemeral && !config.disk.exists() {
         disk::clone_image_sized(
@@ -383,6 +444,7 @@ fn instance_option(cursor: &mut Cursor) -> Result<PathBuf> {
         .config_file
         .clone()
         .unwrap_or(settings::default_path()?);
+    let config_path = platform::absolute_path(&config_path);
     let settings = Settings::load(&config_path, false)?;
     let mut path = settings
         .disk

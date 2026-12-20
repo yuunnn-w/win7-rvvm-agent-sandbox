@@ -129,7 +129,7 @@ fn grow_image_unlocked(disk: &Path, new_size_gib: u64) -> Result<bool> {
 }
 
 pub fn inspect_disk(disk: &Path, with_hash: bool) -> Result<DiskInfo> {
-    let _lock = DiskLock::acquire(disk)?;
+    let _lock = DiskLock::acquire(disk).map_err(explain_busy)?;
     let metadata = regular_file(disk, "work disk")?;
     let digest = if with_hash {
         hash::hex(&hash::file(disk)?)
@@ -598,6 +598,23 @@ fn same_existing_file(left: &Path, right: &Path) -> bool {
         (Ok(left), Ok(right)) => left == right,
         _ => false,
     }
+}
+
+/// `inspect` only reads, but it still takes the disk lock so every number it prints describes one
+/// settled state. When a running VM holds that lock, the answer has to say what to do about it:
+/// `inspect` is listed in the delivered package as an everyday command, and a bare "disk is in use"
+/// left a real Windows 7 acceptance wondering.
+fn explain_busy(error: Error) -> Error {
+    if error.code == ErrorCode::Busy {
+        return Error::new(
+            ErrorCode::Busy,
+            format!(
+                "{}; inspect describes a work disk the VM is not using - stop it first (agent-vm stop), or inspect a backup copy",
+                error.message
+            ),
+        );
+    }
+    error
 }
 
 fn trace_disk(stage: &str) {

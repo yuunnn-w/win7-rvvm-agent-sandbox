@@ -19,9 +19,36 @@ pub use unix::{
 };
 #[cfg(windows)]
 pub use windows::{
-    allocated_size, available_space, make_sparse, open_shared_read, preflight_host, process_exited,
-    replace_file, terminate_self,
+    absolute_path, allocated_size, available_space, install_crash_reporter, make_sparse,
+    mark_handle_inheritable, open_shared_read, preflight_host, process_exited,
+    repair_standard_handles, replace_file, suppress_standard_handle_inheritance, terminate_self,
+    StdioInheritanceGuard,
 };
+
+/// Absolute and normalized, in the plain form a person would write in a config file.
+#[cfg(unix)]
+pub fn absolute_path(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Unix has no standard-handle hole to repair and no inheritable-handle leak to close: a forked
+/// child gets exactly the descriptors it was given.
+#[cfg(unix)]
+pub fn repair_standard_handles() {}
+
+#[cfg(unix)]
+pub fn install_crash_reporter() {}
+
+#[cfg(unix)]
+pub struct StdioInheritanceGuard;
+
+#[cfg(unix)]
+pub fn suppress_standard_handle_inheritance() -> StdioInheritanceGuard {
+    StdioInheritanceGuard
+}
+
+#[cfg(unix)]
+pub fn mark_handle_inheritable(_file: &std::fs::File) {}
 
 /// The nearest existing path at or above `path`.
 ///
@@ -93,6 +120,46 @@ mod tests {
     }
 
     use std::path::Path;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_path_is_read_in_the_plain_form() {
+        let plain = super::absolute_path(Path::new("\\\\?\\C:\\Windows\\explorer.exe"));
+        assert_eq!(plain, Path::new("C:\\Windows\\explorer.exe"));
+        // `\\?\UNC\` and `\\.\` are the same namespace in a different spelling.
+        assert_eq!(
+            super::absolute_path(Path::new("\\\\?\\UNC\\server\\share\\work.img")),
+            Path::new("\\\\server\\share\\work.img")
+        );
+        assert_eq!(
+            super::absolute_path(Path::new("\\\\.\\C:\\work.img")),
+            Path::new("C:\\work.img")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_relative_path_becomes_absolute_without_inheriting_a_verbatim_prefix() {
+        let absolute = super::absolute_path(Path::new("nested/../work.img"));
+        assert!(absolute.is_absolute());
+        assert!(absolute.ends_with("work.img"));
+        assert!(!absolute.to_string_lossy().starts_with("\\\\?\\"));
+        let current = std::env::current_dir().expect("current directory");
+        assert_eq!(absolute, current.join("work.img"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_relative_path_becomes_absolute() {
+        let absolute = super::absolute_path(Path::new("nested/../work.img"));
+        assert!(absolute.is_absolute());
+        assert_eq!(
+            absolute,
+            std::env::current_dir()
+                .expect("current directory")
+                .join("work.img")
+        );
+    }
 
     #[test]
     fn bare_name_falls_back_to_the_current_directory() {

@@ -14,6 +14,12 @@ win7-check myapp.exe            # 输出 ok 或 NOT-Win7 并列出问题
 
 另外链接时设置子系统版本，避免 PE 头直接要求 Win8/8.1：`-Wl,--subsystem,console:6.1`。
 
+本项目自己的 `agent-vm.exe` 用 Rust 的 `x86_64-win7-windows-gnu` 目标构建，真机验收读到的 PE 头是
+`MajorSubsystemVersion 6 / MinorSubsystemVersion 0`，也就是 **6.0**（本仓库之前的文档写成 6.1，0.5.1 起按实测
+更正）。`guest/win7-check` 的门限是 `major*10+minor > 63` 才算问题：子系统版本低于 6.1 只是声明一个更低的
+Windows 子系统语义，Win7 照样加载——真机验收的最终判据也是行为性的（这个 PE 在 Win7 上实际加载并运行）。
+上面那条 `-Wl,--subsystem,console:6.1` 是给来宾里自己构建的产物用的规则，不是对本项目 PE 的描述。
+
 ## 2. 交叉工具链在哪
 
 Alpine 3.25（以及 edge）的 riscv64 仓库**不提供 mingw-w64**。因此 Windows 目标由镜像里的 Debian chroot 提供（构建期一次性生成，见 `image/README.md` 与 `docs/BUILD.md`）：

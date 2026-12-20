@@ -97,6 +97,9 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(path: &Path, create: bool) -> Result<Self> {
+        // Resolve once, in the plain form: `base`, the joins built from it and the paths written
+        // back into this file all have to be comparable with each other.
+        let path = &crate::platform::absolute_path(path);
         if !path.exists() {
             if create {
                 if let Some(parent) = path
@@ -196,6 +199,21 @@ impl Settings {
                 _ => return Err(config_error(path, index, "unknown config key")),
             }
         }
+        // A config written by an older build carries the `\\?\` form that canonicalize() produced.
+        // Reading it back in the plain form keeps `[paths]` values comparable with this file's own
+        // directory, so the next write stores a relative path again.
+        settings.image = settings
+            .image
+            .as_ref()
+            .map(|value| crate::platform::absolute_path(value));
+        settings.disk = settings
+            .disk
+            .as_ref()
+            .map(|value| crate::platform::absolute_path(value));
+        settings.ssh_key = settings
+            .ssh_key
+            .as_ref()
+            .map(|value| crate::platform::absolute_path(value));
         settings.hardware.validate()?;
         Ok(settings)
     }
@@ -356,6 +374,9 @@ fn quote_path(path: &str) -> String {
 pub fn default_path() -> Result<PathBuf> {
     let executable =
         std::env::current_exe().map_err(|error| Error::io("locate agent-vm executable", error))?;
+    // current_exe() may name the executable in the `\\?\` namespace, and every path built from
+    // that base inherits it. Keep the config directory in the plain form the user wrote.
+    let executable = crate::platform::absolute_path(&executable);
     Ok(executable
         .parent()
         .unwrap_or_else(|| Path::new("."))
@@ -470,6 +491,58 @@ disk = work/img.img
         )
         .unwrap();
         assert!(Settings::load(&path, false).is_err());
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_config_keeps_the_relative_disk_path_it_was_given() {
+        // Writing the disk back used to store the `\\?\D:\…` form that canonicalize() produces.
+        // A person editing agent-vm.ini cannot compare that with the directory they are standing
+        // in, and a real Windows 7 acceptance reported the rewrite as surprising.
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-relative-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            "[paths]\nimage = agent-template.img\ndisk = disk/agent-vm.img\n",
+        )
+        .unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        let disk = settings.disk.expect("disk path");
+        assert!(disk.is_absolute());
+        settings.persist_disk(&disk).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("disk/agent-vm.img"), "{saved}");
+        assert!(
+            !saved.contains("\\\\?\\"),
+            "verbatim path written back: {saved}"
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_disk_written_by_an_older_build_is_read_back_plain() {
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-verbatim-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let target = directory.join("disk").join("agent-vm.img");
+        let path = directory.join("agent-vm.ini");
+        std::fs::write(
+            &path,
+            format!(
+                "[paths]\ndisk = \"\\\\?\\{}\"\n",
+                target.display().to_string().replace('\\', "\\\\")
+            ),
+        )
+        .unwrap();
+        let settings = Settings::load(&path, false).unwrap();
+        let disk = settings.disk.expect("disk path");
+        assert_eq!(disk, target);
+        assert!(!disk.as_os_str().to_string_lossy().starts_with("\\\\?\\"));
         let _ = std::fs::remove_dir_all(directory);
     }
 

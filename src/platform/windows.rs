@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::error::{Error, ErrorCode, Result};
 use crate::platform::existing_ancestor;
+use std::ffi::OsString;
 use std::fs::File;
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::os::windows::io::AsRawHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 unsafe extern "system" {
     fn CreateFileW(
@@ -62,7 +63,60 @@ unsafe extern "system" {
         old: *mut u32,
     ) -> i32;
     fn VirtualFree(address: *mut core::ffi::c_void, size: usize, kind: u32) -> i32;
+    fn GetStdHandle(kind: u32) -> *mut core::ffi::c_void;
+    fn SetStdHandle(kind: u32, handle: *mut core::ffi::c_void) -> i32;
+    fn GetHandleInformation(handle: *mut core::ffi::c_void, flags: *mut u32) -> i32;
+    fn SetHandleInformation(handle: *mut core::ffi::c_void, mask: u32, flags: u32) -> i32;
+    fn GetFullPathNameW(
+        path: *const u16,
+        buffer_size: u32,
+        buffer: *mut u16,
+        file_part: *mut *mut u16,
+    ) -> u32;
+    fn GetModuleHandleW(name: *const u16) -> *mut core::ffi::c_void;
+    fn WriteFile(
+        file: *mut core::ffi::c_void,
+        buffer: *const u8,
+        bytes: u32,
+        written: *mut u32,
+        overlapped: *mut core::ffi::c_void,
+    ) -> i32;
+    fn ExitProcess(code: u32);
+    fn SetUnhandledExceptionFilter(
+        filter: Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>,
+    ) -> Option<unsafe extern "system" fn(*mut ExceptionPointers) -> i32>;
 }
+
+/// `STD_INPUT_HANDLE`, `STD_OUTPUT_HANDLE`, `STD_ERROR_HANDLE`.
+const STD_HANDLE_KINDS: [u32; 3] = [u32::MAX - 10, u32::MAX - 11, u32::MAX - 12];
+const HANDLE_FLAG_INHERIT: u32 = 0x1;
+const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
+const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
+
+/// `EXCEPTION_RECORD` (winnt.h). `__unused0` is part of the layout: it keeps the
+/// `ULONG_PTR ExceptionInformation[]` 8-byte aligned.
+#[repr(C)]
+pub struct ExceptionRecord {
+    code: u32,
+    /// Set by the OS for a nested exception record; never read here, and the leading underscore
+    /// keeps it out of the dead-field lint while holding the 8 bytes it occupies.
+    _nested: *mut ExceptionRecord,
+    number_parameters: u32,
+    _unused: u32,
+    information: [u64; 15],
+}
+
+const _: () = assert!(std::mem::size_of::<ExceptionRecord>() == 144);
+
+#[repr(C)]
+pub struct ExceptionPointers {
+    exception_record: *mut ExceptionRecord,
+    exception_context: *mut core::ffi::c_void,
+}
+
+/// `CONTEXT.Rip` on x86_64: six home parameters, `ContextFlags`/`MxCsr`, the segment
+/// registers, `EFlags`, four debug registers and sixteen general registers come before it.
+const X64_CONTEXT_RIP_OFFSET: usize = 0xE8;
 
 /// Open a file for reading the way the emulator does: readable by others at the same time.
 ///
@@ -288,4 +342,277 @@ pub fn preflight_host(path: &Path) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+fn usable(handle: *mut core::ffi::c_void) -> bool {
+    !handle.is_null() && handle as isize != -1
+}
+
+/// Replace a standard handle the parent left empty with a real one.
+///
+/// `DETACHED_PROCESS` (or a parent that closed its own descriptor) gives the child
+/// `GetStdHandle(..) == NULL`. Nothing in this crate writes through a handle it did not ask for,
+/// so the repair runs once at startup and every later diagnostic has somewhere to go.
+pub fn repair_standard_handles() {
+    const GENERIC_READ_WRITE: u32 = 0x8000_0000 | 0x4000_0000;
+    const FILE_SHARE_READ_WRITE_DELETE: u32 = 0x1 | 0x2 | 0x4;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    let nul: Vec<u16> = "NUL\0".encode_wide().collect();
+    for kind in STD_HANDLE_KINDS {
+        // SAFETY: GetStdHandle takes a pseudo-index; the NUL open uses a NUL-terminated literal
+        // and the returned handle is installed with SetStdHandle, which does not take ownership.
+        let current = unsafe { GetStdHandle(kind) };
+        if usable(current) {
+            continue;
+        }
+        let replacement = unsafe {
+            CreateFileW(
+                nul.as_ptr(),
+                GENERIC_READ_WRITE,
+                FILE_SHARE_READ_WRITE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                core::ptr::null_mut(),
+            )
+        };
+        if usable(replacement) {
+            unsafe { SetStdHandle(kind, replacement) };
+        }
+    }
+}
+
+fn strip_verbatim(path: &Path) -> Option<PathBuf> {
+    let wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    const VERBATIM: [u16; 4] = [0x5C, 0x5C, 0x3F, 0x5C];
+    const DEVICE: [u16; 4] = [0x5C, 0x5C, 0x2E, 0x5C];
+    if !wide.starts_with(&VERBATIM) && !wide.starts_with(&DEVICE) {
+        return None;
+    }
+    let mut plain = Vec::with_capacity(wide.len());
+    if wide[4..].starts_with(&[0x55, 0x4E, 0x43, 0x5C]) {
+        // `\\?\UNC\server\share` is the same namespace as `\\server\share`.
+        plain.extend_from_slice(&[0x5C, 0x5C]);
+        plain.extend_from_slice(&wide[8..]);
+    } else {
+        plain.extend_from_slice(&wide[4..]);
+    }
+    Some(PathBuf::from(OsString::from_wide(&plain)))
+}
+
+/// Absolute and normalized, in the plain form a configuration file and a human expect.
+///
+/// `std::fs::canonicalize` returns `\\?\D:\…`, which does not compare equal to the directory from
+/// `agent-vm.ini` — that is how a verbatim path ended up written back into the delivered config.
+/// `GetFullPathNameW` normalizes instead and keeps the path comparable with its own base.
+/// Paths that no longer fit the legacy limit keep the verbatim prefix, because on Windows 7 that
+/// is the only form the file APIs accept for them.
+pub fn absolute_path(path: &Path) -> PathBuf {
+    let plain = strip_verbatim(path).unwrap_or_else(|| path.to_path_buf());
+    let Ok(wide) = wide(&plain) else {
+        return plain;
+    };
+    // SAFETY: `wide` is NUL terminated; a zero buffer length asks for the required size.
+    let needed = unsafe {
+        GetFullPathNameW(
+            wide.as_ptr(),
+            0,
+            core::ptr::null_mut(),
+            core::ptr::null_mut(),
+        )
+    };
+    if needed == 0 || needed > 32_000 {
+        return plain;
+    }
+    let mut buffer = vec![0u16; needed as usize + 1];
+    // SAFETY: the buffer was sized by the call above; `file_part` is an optional output.
+    let written = unsafe {
+        GetFullPathNameW(
+            wide.as_ptr(),
+            buffer.len() as u32,
+            buffer.as_mut_ptr(),
+            core::ptr::null_mut(),
+        )
+    };
+    if written == 0 || written as usize >= buffer.len() {
+        return plain;
+    }
+    let normalized = OsString::from_wide(&buffer[..written as usize]);
+    if normalized.encode_wide().len() > 259 {
+        let mut verbatim: Vec<u16> = "\\\\?\\".encode_wide().collect();
+        verbatim.extend(normalized.encode_wide());
+        return PathBuf::from(OsString::from_wide(&verbatim));
+    }
+    PathBuf::from(normalized)
+}
+
+/// Keeps our own inherited standard handles out of a child process we are starting.
+///
+/// `start` gives the VM process its own stdin/stdout/stderr, but CreateProcess also copies every
+/// *inheritable* handle of the parent into the child. A pipe owned by the caller — a Python
+/// `subprocess` with `capture_output=True`, or a shell `$(...)` capture — is inheritable, so the
+/// background VM held a second write end of it: the caller's read did not see end-of-file until
+/// the VM exited, which a real Win7 acceptance measured as "`start` resides until the VM exits"
+/// (14 m 51 s) and which the test scripts had to work around by redirecting to a file. The guard
+/// clears the flag for the duration of the spawn and restores it afterwards.
+pub struct StdioInheritanceGuard {
+    cleared: [*mut core::ffi::c_void; 3],
+}
+
+pub fn suppress_standard_handle_inheritance() -> StdioInheritanceGuard {
+    let mut guard = StdioInheritanceGuard {
+        cleared: [core::ptr::null_mut(); 3],
+    };
+    for (index, kind) in STD_HANDLE_KINDS.iter().enumerate() {
+        // SAFETY: pseudo-indices and handles taken from GetStdHandle, which this guard does not
+        // close; SetHandleInformation only toggles a flag on them.
+        let handle = unsafe { GetStdHandle(*kind) };
+        if !usable(handle) {
+            continue;
+        }
+        let mut flags = 0u32;
+        if unsafe { GetHandleInformation(handle, &mut flags) } == 0 {
+            continue;
+        }
+        if flags & HANDLE_FLAG_INHERIT == 0 {
+            continue;
+        }
+        if unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) } != 0 {
+            guard.cleared[index] = handle;
+        }
+    }
+    guard
+}
+
+impl Drop for StdioInheritanceGuard {
+    fn drop(&mut self) {
+        for handle in self.cleared {
+            if !handle.is_null() {
+                // SAFETY: these handles were cleared by the guard and are still open here: the
+                // spawn that needed them has already returned.
+                unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
+            }
+        }
+    }
+}
+
+/// Mark a handle we are about to hand to a child as inheritable, whatever the CRT set.
+pub fn mark_handle_inheritable(file: &File) {
+    // SAFETY: a valid open handle; only the inherit flag is changed.
+    unsafe {
+        SetHandleInformation(
+            file.as_raw_handle(),
+            HANDLE_FLAG_INHERIT,
+            HANDLE_FLAG_INHERIT,
+        )
+    };
+}
+
+/// Report an exception the process cannot handle instead of dying silently.
+///
+/// A real Windows 7 acceptance found CLI calls made from a Python parent ending in
+/// `0xC0000005 STATUS_ACCESS_VIOLATION` with no output at all, which a monitor reads as a hard
+/// failure it cannot explain. The filter names the exception, the bad address and the offset of
+/// the faulting instruction inside this image, so the next such crash can be located instead of
+/// re-guessed, and exits with code 7 (`Backend`), which the exit-code table already means.
+///
+/// It writes with `WriteFile` rather than the Rust stdio stack on purpose: the crash may itself
+/// be a problem in that stack.
+pub fn install_crash_reporter() {
+    // SAFETY: the filter is a process-lifetime callback with no borrowed state; installing it
+    // replaces the runtime's own, which for a `panic = "abort"` build reports nothing extra.
+    unsafe { SetUnhandledExceptionFilter(Some(report_unhandled)) };
+}
+
+unsafe extern "system" fn report_unhandled(pointers: *mut ExceptionPointers) -> i32 {
+    // SAFETY: the OS owns EXCEPTION_POINTERS and EXCEPTION_RECORD for the whole callback.
+    let Some(pointers) = (unsafe { pointers.as_ref() }) else {
+        return EXCEPTION_CONTINUE_SEARCH;
+    };
+    let Some(record) = (unsafe { pointers.exception_record.as_ref() }) else {
+        return EXCEPTION_CONTINUE_SEARCH;
+    };
+    let mut line = [0u8; 256];
+    let mut used = 0usize;
+    write_text(
+        &mut line,
+        &mut used,
+        b"agent-vm[Backend]: unhandled exception 0x",
+    );
+    write_hex(&mut line, &mut used, record.code as u64);
+    if record.number_parameters >= 1 {
+        write_text(&mut line, &mut used, b" access=0x");
+        write_hex(&mut line, &mut used, record.information[0]);
+    }
+    if record.number_parameters >= 2 {
+        write_text(&mut line, &mut used, b" address=0x");
+        write_hex(&mut line, &mut used, record.information[1]);
+    }
+    if !pointers.exception_context.is_null() {
+        // SAFETY: CONTEXT is 8-byte aligned and the constant is the documented offset of Rip on
+        // x86_64; the value is only printed.
+        let rip = unsafe {
+            *pointers
+                .exception_context
+                .cast::<u8>()
+                .add(X64_CONTEXT_RIP_OFFSET)
+                .cast::<u64>()
+        };
+        // SAFETY: a NULL module name means the module of this process.
+        let image = unsafe { GetModuleHandleW(core::ptr::null()) };
+        let offset = (rip as isize - image as isize).max(0) as u64;
+        write_text(&mut line, &mut used, b" rip=0x");
+        write_hex(&mut line, &mut used, rip);
+        write_text(&mut line, &mut used, b" image_offset=0x");
+        write_hex(&mut line, &mut used, offset);
+    }
+    write_text(&mut line, &mut used, b"\n");
+
+    for kind in [STD_HANDLE_KINDS[2], STD_HANDLE_KINDS[1]] {
+        // SAFETY: GetStdHandle/WriteFile on a borrowed handle that stays owned by the process.
+        let handle = unsafe { GetStdHandle(kind) };
+        if !usable(handle) {
+            continue;
+        }
+        let mut written = 0u32;
+        if unsafe {
+            WriteFile(
+                handle,
+                line.as_ptr(),
+                used as u32,
+                &mut written,
+                core::ptr::null_mut(),
+            )
+        } != 0
+        {
+            break;
+        }
+    }
+    // SAFETY: ending the process here is the point of taking the exception.
+    unsafe { ExitProcess(7) };
+    EXCEPTION_EXECUTE_HANDLER
+}
+
+fn write_text(line: &mut [u8], used: &mut usize, text: &[u8]) {
+    let take = text.len().min(line.len() - *used);
+    line[*used..*used + take].copy_from_slice(&text[..take]);
+    *used += take;
+}
+
+fn write_hex(line: &mut [u8], used: &mut usize, value: u64) {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    // Skip leading zero nibbles, but always print at least one digit.
+    let mut started = false;
+    for shift in (0..16).rev() {
+        let digit = ((value >> (shift * 4)) & 0xF) as usize;
+        if digit == 0 && !started && shift != 0 {
+            continue;
+        }
+        started = true;
+        if *used < line.len() {
+            line[*used] = DIGITS[digit];
+            *used += 1;
+        }
+    }
 }

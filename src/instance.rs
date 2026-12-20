@@ -2,7 +2,9 @@
 use crate::config::{ephemeral_path, sibling_with_suffix};
 use crate::error::{Error, ErrorCode, Result};
 use crate::json::Json;
+use crate::platform;
 use std::ffi::OsString;
+use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -168,25 +170,28 @@ pub fn start_background(
     // The child's diagnostics are the only way a refused start can be explained: an
     // exit code alone reads like a backend failure even when the answer is "another
     // VM already holds this disk".
-    let start_log = sibling_with_suffix(instance_file, ".start.log");
-    let log = std::fs::File::create(&start_log)
-        .map_err(|error| Error::io(format!("create startup log {}", start_log.display()), error))?;
-    let mut command = Command::new(executable);
+    let (start_log, log) = create_start_log(instance_file)?;
+    platform::mark_handle_inheritable(&log);
+    let executable = platform::absolute_path(&executable);
+    let mut command = Command::new(&executable);
     command
         .arg("run")
         .args(run_arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log));
+    // Held for the whole spawn: without it the child inherits the caller's pipes as well and the
+    // caller keeps waiting for a write end that only the VM will ever close.
+    let stdio_guard = platform::suppress_standard_handle_inheritance();
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let mut child = command
-        .spawn()
-        .map_err(|error| Error::io("start background VM", error))?;
+    let spawned = command.spawn();
+    drop(stdio_guard);
+    let mut child = spawned.map_err(|error| Error::io("start background VM", error))?;
     let pid = child.id();
     // The child prepares the work disk before the guest can answer: `--ephemeral` clones the whole
     // disk, and the first run of a new disk clones the template. Measured on a real host, cloning
@@ -249,6 +254,31 @@ pub fn start_background(
     }
 }
 
+/// Open the log a background start writes its diagnostics into, with a name that cannot collide
+/// with a start that is still closing.
+///
+/// Removing a log that the VM child still holds only marks it for deletion: the name stays
+/// reserved until that last handle closes, and creating the same name again answers
+/// ERROR_ACCESS_DENIED. That is how a second `start` on a real Windows 7 machine reported
+/// "create startup log … 拒绝访问 (os error 5)" instead of the reason it was refused. The plain
+/// name is used whenever it is free; a reserved one falls back to a name keyed by this pid.
+fn create_start_log(instance_file: &Path) -> Result<(PathBuf, File)> {
+    let primary = sibling_with_suffix(instance_file, ".start.log");
+    match File::create(&primary) {
+        Ok(log) => Ok((primary, log)),
+        Err(first_error) => {
+            let fallback = sibling_with_suffix(&primary, &format!("-{}", std::process::id()));
+            match File::create(&fallback) {
+                Ok(log) => Ok((fallback, log)),
+                Err(_) => Err(Error::io(
+                    format!("create startup log {}", primary.display()),
+                    first_error,
+                )),
+            }
+        }
+    }
+}
+
 /// Delete the disk copy and lock an `--ephemeral` child left behind when it was killed.
 fn remove_ephemeral(disk: &Path, pid: u32) {
     let path = ephemeral_path(disk, pid);
@@ -301,6 +331,28 @@ mod tests {
         for code in [2, 3, 4, 5, 6, 7, 8, 9, 10] {
             assert_ne!(explain_exit(code), "unexpected exit status");
         }
+    }
+
+    #[test]
+    fn a_start_log_name_that_is_still_reserved_falls_back_to_a_per_process_one() {
+        // The reserved name stands in for the Windows case: `remove_file` on a log a running VM
+        // still holds only marks it for deletion, and creating that name again answers
+        // ERROR_ACCESS_DENIED. A directory in the way is the same failure to open.
+        let directory =
+            std::env::temp_dir().join(format!("agent-vm-startlog-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let instance = directory.join("vm.img.instance.json");
+        std::fs::create_dir_all(directory.join("vm.img.instance.json.start.log")).unwrap();
+        let (path, _log) = crate::instance::create_start_log(&instance).expect("fallback log");
+        assert_ne!(path, directory.join("vm.img.instance.json.start.log"));
+        assert!(path
+            .file_name()
+            .expect("file name")
+            .to_string_lossy()
+            .contains(&format!("-{}", std::process::id())));
+        assert!(path.exists());
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]

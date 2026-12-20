@@ -85,6 +85,6 @@ chroot 里的驱动是指向 chroot 内部绝对路径的符号链接，从来�
 - 32 位 Windows/i386 目标：没有用户场景，不在默认模板里；需要时
   `MINGW_I686=1 image/build-mingw-chroot.sh ...` 重建。
 - 嵌入式/裸机（arm-none-eabi、riscv-elf、avr、sdcc）：同上，明确不做。
-- **纯 C 走 musl 静态**：Alpine 的 `libgcc-static` 只提供 `crtbeginS/crtendS/libgcc.a`，静态 C 需要 `crtbeginT.o/crtend.o/libgcc_eh.a`，只能从整个 x86_64 `gcc` 包里取（57 MB）。所以 musl sysroot 只作为 Rust 的链接驱动保留（Rust 自带 crt 对象，实测可用），C/C++ 用 glibc 那条。
+- **纯 C 走 musl 静态**：Alpine 的 `libgcc-static` 只提供 `crtbeginS/crtendS/libgcc.a`，静态 C 需要 `crtbeginT.o/crtend.o/libgcc_eh.a`，只能从整个 x86_64 `gcc` 包里取（57 MB）。所以 musl sysroot 只作为 Rust 的链接驱动保留（Rust 自带 crt 对象，实测可用），C/C++ 用 glibc 那条。真机验收给出的就是这条边界上的失败样子：`x86_64-linux-musl-gcc` 链接普通程序报 `ld.lld: error: cannot open crtbeginT.o … unable to find library -lgcc_eh … cannot open crtend.o`，而 `cargo build --target x86_64-unknown-linux-musl` 正常。**任何面向使用者的说明都不能把 `x86_64-linux-musl-gcc` 和 `x86_64-linux-gnu-gcc` 并列成两条可用的 C/C++ 路线**（0.5.0 的交付 README 就是这样写的，0.5.1 已改）。
 - wine：不能在 riscv64 来宾里运行 x86 Windows 程序的实用路径。
 - 运行期安装任何包：机器是断网的。
