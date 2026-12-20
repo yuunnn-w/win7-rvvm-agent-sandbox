@@ -1014,10 +1014,10 @@ Windows 7 旗舰版 6.1.7601 SP1 x64（i7-12700、64 GiB）上跑完 0.5.0 的�
 PE：LLVM-MinGW 20261215 + Rust `nightly-2026-12-18` + RVVM `0056633b…`（含 `utf8_decode_code_point`
 掩码补丁），`agent-vm.exe` **5,558,784** 字节，SHA-256
 `82ffd9053b39a77d5b4c891c64d21cb57e753ed77347a4faf4c6381a478c9dbf`，导入表仍然只有
-`KERNEL32 / msvcrt / WS2_32 / ntdll / ADVAPI32 / USERENV` 六个 DLL。本轮新用的 Win32 入口
-`GetFullPathNameW`、`GetStdHandle`、`SetStdHandle`、`GetHandleInformation`、`SetHandleInformation`、
-`GetModuleHandleW`、`SetUnhandledExceptionFilter` 都是 Windows XP 起就存在的，`build-win7.sh` 的
-Win8+ API 扫描命中 0。
+`KERNEL32 / msvcrt / WS2_32 / ntdll / ADVAPI32 / USERENV` 六个 DLL。与 0.5.0 的导入表逐项对比，本轮**只多了一个
+符号**：`GetHandleInformation`（`GetFullPathNameW`、`GetStdHandle`、`SetStdHandle`、`SetHandleInformation`、
+`GetModuleHandleW`、`SetUnhandledExceptionFilter`、`WriteFile`、`ExitProcess` 早就在表里，是运行库自己用的），
+而它从 Windows XP 起就有；`build-win7.sh` 的 Win8+ API 扫描命中 0。
 
 ### 本轮实际执行过的门禁
 
@@ -1027,8 +1027,11 @@ Win8+ API 扫描命中 0。
 | `cargo clippy --all-features --all-targets`、`cargo test --all-features`（WSL，真实 RVVM 链接） | 通过 |
 | `scripts/build-rvvm.sh windows` + `scripts/build-win7.sh`（PE 与导入扫描） | 通过 |
 | Windows 本机 `cargo test --no-default-features` | **42 passed / 0 failed**，含本轮新加的 verbatim 路径读回、配置保持相对 `disk`、启动日志回退名、`absolute_path` |
-| `agent-vm crash-probe`（Windows 本机，同一个二进制） | 输出 `agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image_offset=0xe514`，退出码 **7** |
-| `test/report-checks.py`（验收报告 §10 的判据，0.5.1 PE，Python 作父进程） | **29 PASS / 0 FAIL** |
+| `agent-vm crash-probe`（Windows 本机，同一个二进制） | 输出 `agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image_offset=0x263d3`，退出码 **7**；连跑三次完全一致（这个偏移就是探针那条读取指令在本镜像里的位置，可以在真机上直接对照） |
+| `test/report-checks.py`（验收报告 §10 的判据，0.5.1 PE，Python 作父进程，含"先删工作盘再首启"的真实流程） | **29 PASS / 0 FAIL**（原始输出 `test/logs-0.5.1/report.out`：`start` 的调用方立刻被放走、二次 `start` 给出 `a VM is already running for … (pid …)` 且 rc=5、`inspect` 的运行时拒绝消息、`crash-probe` 的 rc=7 与那行诊断、`run` 在外部 `stop` 之后以 **130** 结束、配置回写不是 verbatim 形式） |
+| `test/run-cli-checks.sh`（CLI 契约矩阵，完整一条链） | **合计 PASS=44 / FAIL=0**（`test/logs-0.5.1/cli.out`）：版本与帮助、无参数首启只生成同目录配置、缺 image/disk 拒绝、`create` 与 120% 容量拒绝、`inspect` 报告 used、`backup→verify`（错哈希 rc=8）`→restore→reset`、单实例锁 Busy、`--instance-file` 三种调用、**同盘 `stop` 后立刻 `start`**、8 条并发连接、64 MiB 长连接字节完整、来宾 UDP 绑定出现在 `ports`、`--ephemeral` 退出后不留副本、状态清理三项拒绝（rc=4）；第 7 段的来宾工具链与自启服务审计逐项打印在 `test/logs-0.5.1/cli.out`（除主编译器外还确认了 R 4.6.2、gnuplot 6.0.6、gdb 16.3、lldb 23.1.6、valgrind 3.25.1、cppcheck 2.22.0、bear 4.2.4、doxygen 1.18.0、qemu-user 11.1.4、uv 0.13.17、ruff 0.16.10、pipx 1.18.16、PHP 8.5.14） |
+| `work-051/dlv/交付包/` 的目录形状冒烟（硬链接模板 + 交付 ini + 交付私钥，0.5.1 PE） | **rc=0**（`test/logs-0.5.1/delivery-smoke.out`）：首启 50 s 内 `started=true`，`0.0.0.0:22 published`，root SSH 进来宾（`6.18.68` / `alpine-3.25.1`，`df` 显示 24G 盘已用 16G），`stop` 5 s，运行产物全部落在 `disk/` 里，首启后配置回写成 `disk = "disk/agent-vm.img"`。这 50 s 是"从模板新建 24 GiB 工作盘"那一段，同一流程在本轮另一条链测到 19 s、在那台真机测到 12 s：它随宿主的磁盘状态变化，不是控制面的固定开销 |
+| `test/final-check.sh`（端到端主验证，0.5.1 PE + 0.5.0 模板，Windows 本机） | **rc=0**：`create` 出 24 GiB 工作盘 → `start` 19 s 内返回并确认控制通道 → `health`（`image_release=alpine-3.25.1`、`disk_free_bytes=8,782,204,928`）→ root SSH（`KERNEL=6.18.68`）→ 预置工具链（GCC 15.2.0 / Clang 23.1.6 / rustc 1.100.1 / go1.27.5 / Python 3.14.11 / Node 26.15.1 / OpenJDK 25.0.5.1 / Maven 3.10.1 / podman 6.2.1 / debootstrap 1.0.142）→ 来宾编译运行 C 与 Go → 来宾 8831 发布到宿主（`host_to_guest_8831=200`，`ports` 同时列出 `0.0.0.0:22` 与 `127.0.0.1:8831`）→ `stop` 5 s，串口出现完整关机序列（SIGTERM→SIGKILL→poweroff→Link down→`reboot: Power down`），结束后宿主侧 agent-vm 进程数 0。原始输出 `test/logs-0.5.1/final.out` |
 
 ### 逐条修掉的缺陷与证据
 
