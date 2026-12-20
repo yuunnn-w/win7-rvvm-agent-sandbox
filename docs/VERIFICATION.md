@@ -1046,6 +1046,29 @@ PE：LLVM-MinGW 20261215 + Rust `nightly-2026-12-18` + RVVM `0056633b…`（含 
 | §7.7 交付包没有校验清单 | 交付包带 `SHA256SUMS`（四件文件 + 构建提交与日期） | 见交付包 |
 | 易用性：第一次接触没有入口 | `--help` 补 FIRST USE / `version` / 退出码表 / `crash-probe` | `report-checks` 检查 `--help` 的内容 |
 
+### 发布（v0.5.1，2026-12-21 00:00）
+
+标签 `v0.5.1` 指向 `df5e7a8`（与 `69a4644` 之间只有文档与工作流文件的差别，`src/`、`csrc/`、`image/`、`guest/`、
+`Cargo.*` 都没变），`release.yml` 手动触发、`prerelease=false`，十二个步骤全部 `success`，正式 release 带六个资产
+（exe／imports／RELEASE_NOTES／SHA256SUMS／VERIFICATION／source.tar.gz）。
+
+CI 的 Wine win7 冒烟门禁这一轮真的跑了两条新检查，原始日志里是：
+
+```
+agent-vm 0.5.1
+health under a parent process: rc=4
+crash-probe: rc=7
+agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image_offset=0x263d3
+```
+
+也就是说：以 `cmd.exe` 为父进程、带重定向句柄地调用 `health` 得到 4（不是崩溃），崩溃报告路径在另一套 Win32
+实现上给出同一个偏移——这不能证明 §7.1 的根因，但证明"崩溃一定会留下一行可定位的诊断"这条机制本身不依赖本机。
+
+发布的 PE 由 CI 构建：5,559,808 字节，SHA-256 `4ddae4c2fa3581c40b00070045f79b1b01ecb410699ecffe98e84d5615b6522f`；
+交付包里那一支由本地 WSL 构建：5,558,784 字节 / `82ffd905…`。**两者不承诺字节一致**（既有约定）。对发布的这一支
+下载后实测：`--version` 输出 `agent-vm 0.5.1`，导入表只有 `KERNEL32 / msvcrt / WS2_32 / ntdll / ADVAPI32 / USERENV`，
+`MajorSubsystemVersion 6 / MinorSubsystemVersion 0`（`test/release-assets/v0.5.1/`）。
+
 ### 仍未证实的
 
 - **§7.1 的根因**：修的是"无声"与两个可信的诱因（继承的句柄、退化的标准句柄、`\\?\`+非 ASCII 的路径形态），
