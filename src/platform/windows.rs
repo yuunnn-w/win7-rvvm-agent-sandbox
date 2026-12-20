@@ -93,20 +93,27 @@ const HANDLE_FLAG_INHERIT: u32 = 0x1;
 const EXCEPTION_CONTINUE_SEARCH: i32 = 0;
 const EXCEPTION_EXECUTE_HANDLER: i32 = 1;
 
-/// `EXCEPTION_RECORD` (winnt.h). `__unused0` is part of the layout: it keeps the
-/// `ULONG_PTR ExceptionInformation[]` 8-byte aligned.
+/// `EXCEPTION_RECORD` as Windows lays it out on x86_64.
+///
+/// The offsets were checked against `<windows.h>` in a C probe rather than remembered:
+/// `sizeof(EXCEPTION_RECORD) = 152`, `offsetof(ExceptionInformation) = 32` (so
+/// `NumberParameters` is at 24), and reading the fields through this shape reports
+/// `parameters=2, information[0]=0 (read), information[1]=0x10` for a read at address 0x10 —
+/// exactly what a real access violation should look like. `_slot16` holds the 8 bytes the header
+/// puts between the nested-record pointer and the parameter count; nothing here reads it.
 #[repr(C)]
 pub struct ExceptionRecord {
     code: u32,
     /// Set by the OS for a nested exception record; never read here, and the leading underscore
     /// keeps it out of the dead-field lint while holding the 8 bytes it occupies.
     _nested: *mut ExceptionRecord,
+    _slot16: u64,
     number_parameters: u32,
     _unused: u32,
     information: [u64; 15],
 }
 
-const _: () = assert!(std::mem::size_of::<ExceptionRecord>() == 144);
+const _: () = assert!(std::mem::size_of::<ExceptionRecord>() == 152);
 
 #[repr(C)]
 pub struct ExceptionPointers {
@@ -114,9 +121,9 @@ pub struct ExceptionPointers {
     exception_context: *mut core::ffi::c_void,
 }
 
-/// `CONTEXT.Rip` on x86_64: six home parameters, `ContextFlags`/`MxCsr`, the segment
-/// registers, `EFlags`, four debug registers and sixteen general registers come before it.
-const X64_CONTEXT_RIP_OFFSET: usize = 0xE8;
+/// `offsetof(CONTEXT, Rip)` on x86_64, from the same C probe (`sizeof(CONTEXT) = 1232`).
+const X64_CONTEXT_RIP_OFFSET: usize = 0xF8;
+const STATUS_ACCESS_VIOLATION: u32 = 0xC000_0005;
 
 /// Open a file for reading the way the emulator does: readable by others at the same time.
 ///
@@ -547,17 +554,35 @@ unsafe extern "system" fn report_unhandled(pointers: *mut ExceptionPointers) -> 
         b"agent-vm[Backend]: unhandled exception 0x",
     );
     write_hex(&mut line, &mut used, record.code as u64);
-    if record.number_parameters >= 1 {
-        write_text(&mut line, &mut used, b" access=0x");
-        write_hex(&mut line, &mut used, record.information[0]);
-    }
-    if record.number_parameters >= 2 {
+    let parameters = (record.number_parameters as usize).min(record.information.len());
+    if record.code == STATUS_ACCESS_VIOLATION && parameters >= 2 {
+        // An access violation documents its two parameters: the kind of access and the address
+        // that was touched. Any other exception gets its parameters raw, which only mean
+        // something next to the exception code.
+        let kind = match record.information[0] {
+            0 => &b"read"[..],
+            1 => &b"write"[..],
+            8 => &b"execute"[..],
+            _ => &b"unknown"[..],
+        };
+        write_text(&mut line, &mut used, b" access=");
+        write_text(&mut line, &mut used, kind);
         write_text(&mut line, &mut used, b" address=0x");
         write_hex(&mut line, &mut used, record.information[1]);
+    } else {
+        for (index, value) in record.information[..parameters].iter().enumerate() {
+            write_text(&mut line, &mut used, b" info");
+            write_hex(&mut line, &mut used, index as u64);
+            write_text(&mut line, &mut used, b"=0x");
+            write_hex(&mut line, &mut used, *value);
+        }
     }
     if !pointers.exception_context.is_null() {
-        // SAFETY: CONTEXT is 8-byte aligned and the constant is the documented offset of Rip on
-        // x86_64; the value is only printed.
+        // SAFETY: a NULL module name means the module of this process.
+        let image = unsafe { GetModuleHandleW(core::ptr::null()) };
+        // SAFETY: CONTEXT is 8-byte aligned and the constant is its measured `Rip` offset; the
+        // value is only printed. Reporting it relative to the image base survives ASLR and can be
+        // looked up in the same PE with `llvm-objdump`.
         let rip = unsafe {
             *pointers
                 .exception_context
@@ -565,13 +590,12 @@ unsafe extern "system" fn report_unhandled(pointers: *mut ExceptionPointers) -> 
                 .add(X64_CONTEXT_RIP_OFFSET)
                 .cast::<u64>()
         };
-        // SAFETY: a NULL module name means the module of this process.
-        let image = unsafe { GetModuleHandleW(core::ptr::null()) };
-        let offset = (rip as isize - image as isize).max(0) as u64;
-        write_text(&mut line, &mut used, b" rip=0x");
-        write_hex(&mut line, &mut used, rip);
         write_text(&mut line, &mut used, b" image_offset=0x");
-        write_hex(&mut line, &mut used, offset);
+        write_hex(
+            &mut line,
+            &mut used,
+            (rip as isize - image as isize).max(0) as u64,
+        );
     }
     write_text(&mut line, &mut used, b"\n");
 
