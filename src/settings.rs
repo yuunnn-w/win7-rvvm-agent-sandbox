@@ -531,12 +531,12 @@ disk = work/img.img
         std::fs::create_dir_all(&directory).unwrap();
         let target = directory.join("disk").join("agent-vm.img");
         let path = directory.join("agent-vm.ini");
+        // Exactly the spelling an 0.5.0 build wrote: canonicalize()'s value handed to quote_path(),
+        // which doubles every backslash inside the quotes.
+        let verbatim = format!("\\\\?\\{}", target.display());
         std::fs::write(
             &path,
-            format!(
-                "[paths]\ndisk = \"\\\\?\\{}\"\n",
-                target.display().to_string().replace('\\', "\\\\")
-            ),
+            format!("[paths]\ndisk = {}\n", quote_path(&verbatim)),
         )
         .unwrap();
         let settings = Settings::load(&path, false).unwrap();

@@ -78,10 +78,26 @@ jobs:
           sh scripts/build-win7.sh /tmp/fw_payload.bin
       - if: steps.check.outputs.exists == 'false'
         name: Wine Windows 7 smoke gate
+        # The 2026-12-20 real Win7 acceptance found the CLI ending in 0xC0000005 with no output when
+        # another program (Python) started it, and a crash leaving nothing behind is exactly the kind
+        # of defect a release should not ship twice. cmd.exe as the parent with redirected handles is
+        # the same shape on a second Win32 implementation; crash-probe checks the report path.
         run: |
           export WINEPREFIX="$RUNNER_TEMP/wine-win7" WINEARCH=win64 WINEDEBUG=-all DISPLAY=
           winecfg -v win7
           wine dist/agent-vm.exe --version
+          rc=0
+          wine cmd.exe /c "dist\\agent-vm.exe health" >/tmp/parent.out 2>/tmp/parent.err || rc=$?
+          echo "health under a parent process: rc=$rc"
+          cat /tmp/parent.err
+          # Nothing is running here, so the honest answer is 4 (file or I/O failure) - not a crash.
+          test "$rc" = 4
+          rc=0
+          wine dist/agent-vm.exe crash-probe >/dev/null 2>/tmp/crash.err || rc=$?
+          echo "crash-probe: rc=$rc"
+          cat /tmp/crash.err
+          test "$rc" = 7
+          grep -q 'unhandled exception 0x' /tmp/crash.err
           test "$(stat -c %s dist/agent-vm.exe)" -le 8388608
           ! grep -Ei 'ucrt|vcruntime|libgcc_s|libstdc\+\+|WaitOnAddress|ProcessPrng|GetSystemTimePreciseAsFileTime' dist/agent-vm.imports.txt
       - if: steps.check.outputs.exists == 'false'
