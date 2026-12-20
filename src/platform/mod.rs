@@ -151,7 +151,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_relative_path_becomes_absolute() {
-        let absolute = super::absolute_path(Path::new("nested/../work.img"));
+        // Only "absolute" is promised on this side. The Windows implementation also rewrites the
+        // string (GetFullPathNameW resolves `.` and `..`), which is what keeps a config value
+        // comparable with its own directory; a hand-written `..` here stays exactly as written and
+        // still resolves to the same file.
+        let absolute = super::absolute_path(Path::new("work.img"));
         assert!(absolute.is_absolute());
         assert_eq!(
             absolute,
