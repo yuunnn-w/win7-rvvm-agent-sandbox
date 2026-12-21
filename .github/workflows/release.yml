@@ -127,10 +127,10 @@ jobs:
           guest-initiated reboot, backup/verify/restore and repeated start/stop. The PE is built and
           imported against Windows 7 SP1 x64 (subsystem version, a six-DLL import table, and a Wine
           win7 smoke gate in CI). Since 0.5.0 there is also a **first-party acceptance run on a real
-          Windows 7 SP1 x64 machine**, reproduced in `docs/field-reports/`; it found one crash defect
-          and six documentation/usability defects, and the issues it names are tracked in
-          VERIFICATION.md together with what has and has not been re-tested there. Exact numbers,
-          failed checks and their analysis are in VERIFICATION.md rather than in this note.
+          Windows 7 SP1 x64 machine**, reproduced in `docs/field-reports/`; each release is re-run
+          against that machine and the outcome of each such run - which version, which checks, what
+          was found - is recorded there and in VERIFICATION.md rather than in this note. Exact
+          numbers and failed checks live in VERIFICATION.md too.
 
           License: GPL-3.0-only for project code; third-party notices and build inputs are in the
           source archive.

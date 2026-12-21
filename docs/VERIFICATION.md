@@ -972,10 +972,10 @@ conntrack 首次介入该流时的行为、或 rvJIT 在这条路径上的偶发
 
 按 0.3.0 增补之后实际剩下的口子：
 
-- **真实 Win7 SP1 上的交互**：这一条在 2026-12-20 被填上了（见上面"0.5.1"一节与 `docs/field-reports/`），
-  但它验证的是 **0.5.0 的交付物**；0.5.1 的 exe 还没回到那台机器上复测。除此之外这台开发机仍是
-  Windows 10/11 + WSL2，双击控制台、强杀后的恢复、关机耗时、驱动与 JIT 内存表现的主要证据来自那次真机验收，
-  其余仍来自 Win10/11。
+- **真实 Win7 SP1 上的交互**：这一条在 2026-12-20 被填上（0.5.0 的交付物，`docs/field-reports/2026-12-20-win7-sp1-x64.md`），
+  并在 2026-12-21 用 0.5.1 的 exe 在同一家机器上复测过（`docs/field-reports/2026-12-21-win7-sp1-x64-retest.md`：
+  29 项验收判据与 12 项端到端全过）。除此之外这台开发机仍是 Windows 10/11 + WSL2，双击控制台、强杀后的恢复、
+  关机耗时、驱动与 JIT 内存表现的主要证据来自那台真机，其余仍来自 Win10/11。
 - 来宾 `reboot` 的**控制台侧**行为：后台服务与锁在复位后保持不变已经实测，但"双击 exe 打开的控制台在复位后
   自动重连"这条仍然只在早期版本上做过、本轮没有在真实 Windows 桌面上复测；异常停机（强杀）后的
   stale 记录回收也没有单独做实验，只由 `backup→restore→能开机` 与连续启停间接覆盖。
@@ -1069,14 +1069,35 @@ agent-vm[Backend]: unhandled exception 0xc0000005 access=read address=0x10 image
 下载后实测：`--version` 输出 `agent-vm 0.5.1`，导入表只有 `KERNEL32 / msvcrt / WS2_32 / ntdll / ADVAPI32 / USERENV`，
 `MajorSubsystemVersion 6 / MinorSubsystemVersion 0`（`test/release-assets/v0.5.1/`）。
 
+### 真机复测（2026-12-21，同一台 Windows 7 SP1 x64）
+
+发布之后回到那台机器上重跑了一遍：同一份模板（在那台机器上算出 `d13ae7cb…`，与这边的逐字节相同，所以 24 GiB 没有传）、
+换成 0.5.1 的 `agent-vm.exe`（传过去之后在那台机器上再算一次：`82ffd905…` ✓）。过程与全部数字写在
+`docs/field-reports/2026-12-21-win7-sp1-x64-retest.md`，这里是要点：
+
+| 复测 | 结果 |
+|---|---|
+| `test/report-checks.py`（那份验收报告的判据，Python 作父进程，先删工作盘再首启） | **PASS 29 / FAIL 0**（原始输出 `test/logs-0.5.1/real-machine-run2.log`） |
+| §7.4 那一条的两半 | `start` **11.8 s** 返回（0.5.0 下同一件事让调用方等了 14 m 51 s）；二次 `start` 回答 `a VM is already running for … (pid 4520)`，rc=5 |
+| §7.2 | 运行中 `inspect` 给出那条可操作的消息（rc=5）；`stop` 之后 `inspect` 正常出数（`allocated_bytes=14,620,557,312`、`guest_fs_used_bytes=16,968,724,480`） |
+| §7.6 | 首启之后 ini 里是 `disk = "disk/agent-vm.img"`，没有 `\\?\`；两条断言 PASS |
+| §7.1 那一类崩溃 | **108 种启动形态**（`close_fds` × stdin × stdout × 创建标志）全部实测，`0xC0000005` 一个也没有（`test/logs-0.5.1/real-machine-probe.log`）；`agent-vm crash-probe` 在那台机器上给出 `rc=7` 与 `image_offset=0x263d3`——与开发机上同一个偏移，说明"崩溃一定留下可定位的一行"不依赖本机 |
+| 端到端 12 项（`test/real-machine-check.py`） | **PASS 12 / FAIL 0**：22 发布、paramiko + 交付私钥的 root SSH、来宾里 `uname -r 6.18.68` / `alpine-3.25.1` / `nproc 4`、离线工具链逐项应答、1 MiB SFTP 往返字节一致、`x86_64-w64-mingw32-gcc` 产物 `win7-check ok`、来宾 8831 服务在宿主得到 200、`stop` 6.3 s、之后 `health` rc=4 |
+| 交付目录 | 六个文件，哈希逐个对上；测试后清掉了 `disk/`、`*.lock`、`report-work/`，并把 `agent-vm.ini` 还原成交付内容 |
+
+复测本身也暴露了三条**方法**上的事实（不是产品缺陷，已写进那份报告与 `AGENTS.md`）：那台机器的 `sshd` 服务占着宿主 22，
+所以测来宾的 22 之前要 `sc stop sshd`；停这个服务会带走 `Start-Process` 起的子进程（第一次尝试死在这里），能活下来的是
+`wmic process call create`；服务停着时那边只剩 135/139/445 开着，所以链路自带 HTTP 进度标记和一个定时的 `sc start sshd` 兜底。
+
 ### 仍未证实的
 
-- **§7.1 的根因**：修的是"无声"与两个可信的诱因（继承的句柄、退化的标准句柄、`\\?\`+非 ASCII 的路径形态），
-  不是已证明的那一处代码。判据已经准备好：那台机器上再跑一次 `test/report-checks.py`，若还有硬崩，
-  这次会留下 `image_offset=`，可以用它在本镜像里定位到函数。
-- **0.5.1 的 exe 还没有回到那台 Win7 机器上复测**（本轮的实测都在 Win10/11 宿主上做）。
-- 报告自己列的未覆盖项照旧：跨天运行、多张工作盘并行、Xshell/Xftp/PuTTY 等第三方客户端、
+- **§7.1 的根因**。修的是"无声"与两个可信的诱因（继承的句柄、退化的标准句柄、`\\?\`+非 ASCII 的路径形态），不是已证明的
+  那一处代码。0.5.1 在那台机器上跑不出那次崩溃（29 项判据 + 108 种形态），这排除了"必然复现"，但没有指出原因；如果它
+  以后再出现，会留下 `image_offset=`，可以直接在本镜像里定位到函数。
+- 那份报告自己列的未覆盖项照旧：跨天运行、多张工作盘并行、Xshell/Xftp/PuTTY 等第三方客户端、
   来宾 `reboot` 时控制台自动重连、Rust → Win7 tier-3 目标的构建耗时。
+- 本轮没有重跑 `caps-check.sh` / `stability-check.sh` / `cross-check.sh` / `ecology-check.sh`：0.5.1 没有动 `image/`、
+  `guest/`、内核与预置清单，那几条沿用 0.5.0 轮的结论。
 
 旧版 0.1.0 的 Linux/Wine 验收证据不能自动证明 0.2.0 之后的控制面与网络架构。需要新模板和目标环境继续执行这些门禁。
 
